@@ -22,7 +22,7 @@ interface SidebarProps {
   datasetCount: number;
 }
 
-const NAV_ITEMS: Array<{
+const PRIMARY_ITEMS: Array<{
   id: PageId;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
@@ -31,6 +31,13 @@ const NAV_ITEMS: Array<{
   { id: 'analytics', label: 'Analytics', icon: BarChart3 },
   { id: 'title-studio', label: 'Title Studio', icon: PenTool },
   { id: 'dataset-explorer', label: 'Dataset Explorer', icon: Database },
+];
+
+const SECONDARY_ITEMS: Array<{
+  id: PageId;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
   { id: 'reports', label: 'Reports', icon: FileSpreadsheet },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
@@ -49,23 +56,66 @@ export const Sidebar: React.FC<SidebarProps> = ({
     onCloseMobile();
   };
 
+  const renderNavGroup = (
+    items: typeof PRIMARY_ITEMS,
+    isCompact: boolean,
+  ) =>
+    items.map((item) => {
+      const Icon = item.icon;
+      const isActive = activePage === item.id;
+      return (
+        <button
+          key={item.id}
+          type="button"
+          onClick={() => handleSelect(item.id)}
+          title={isCompact ? item.label : undefined}
+          aria-current={isActive ? 'page' : undefined}
+          className={`group relative w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-[13px] font-medium transition-all duration-150 cursor-pointer min-h-[40px] ${
+            isCompact ? 'justify-center px-2' : ''
+          } ${
+            isActive
+              ? 'bg-indigo-50/90 dark:bg-indigo-500/12 text-indigo-700 dark:text-indigo-300 shadow-[inset_0_0_0_1px_rgba(79,70,229,0.14)] dark:shadow-[inset_0_0_0_1px_rgba(129,140,248,0.2)]'
+              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-slate-800/50 hover:text-slate-900 dark:hover:text-slate-100'
+          }`}
+        >
+          <Icon
+            className={`w-4 h-4 shrink-0 transition-colors ${
+              isActive
+                ? 'text-indigo-600 dark:text-indigo-400'
+                : 'text-slate-400 dark:text-slate-500 group-hover:text-slate-700 dark:group-hover:text-slate-300'
+            }`}
+          />
+          {!isCompact && (
+            <span className="flex-1 text-left truncate whitespace-nowrap">
+              {item.label}
+            </span>
+          )}
+          {!isCompact && item.id === 'dataset-explorer' && (
+            <span className="font-mono tabular-nums text-[11px] text-slate-400 dark:text-slate-500">
+              {datasetCount}
+            </span>
+          )}
+        </button>
+      );
+    });
+
   const renderContent = (isMobile: boolean) => {
     const isCompact = !isMobile && collapsed;
 
     return (
-      <div className="flex flex-col h-full bg-white dark:bg-[#0C1222] border-r border-slate-200 dark:border-slate-800/90">
+      <div className="flex flex-col h-full bg-white dark:bg-[#0A0F1D] border-r border-slate-200/80 dark:border-slate-800/80">
         {/* Brand Header */}
         <div
-          className={`h-16 flex items-center border-b border-slate-200 dark:border-slate-800/90 px-4 ${
+          className={`h-16 flex items-center border-b border-slate-200/80 dark:border-slate-800/80 px-4 ${
             isCompact ? 'justify-center' : 'justify-between'
           }`}
         >
           <button
             type="button"
             onClick={() => handleSelect('overview')}
-            className="flex items-center gap-2.5 text-left focus:outline-none cursor-pointer min-w-0"
+            className="flex items-center gap-3 text-left focus:outline-none cursor-pointer min-w-0 group"
           >
-            <span className="w-8 h-8 rounded-lg bg-indigo-600 dark:bg-indigo-500 text-white flex items-center justify-center shrink-0">
+            <span className="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-600 to-violet-600 dark:from-indigo-500 dark:to-violet-500 text-white flex items-center justify-center shrink-0 shadow-sm shadow-indigo-600/20">
               <svg
                 viewBox="0 0 24 24"
                 className="w-4 h-4"
@@ -74,18 +124,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 strokeWidth={2.2}
                 aria-hidden="true"
               >
-                <path d="M4 19V11" strokeLinecap="round" />
+                <path d="M4 19V12" strokeLinecap="round" />
                 <path d="M9.5 19V5" strokeLinecap="round" />
-                <path d="M15 19V8" strokeLinecap="round" />
+                <path d="M15 19V8.5" strokeLinecap="round" />
                 <path d="M20 19V14" strokeLinecap="round" />
               </svg>
             </span>
             {!isCompact && (
               <span className="min-w-0">
-                <span className="block text-sm font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                <span className="block text-sm font-bold tracking-tight text-slate-900 dark:text-slate-50 whitespace-nowrap leading-tight">
                   TitleAnalysis
                 </span>
-                <span className="block text-[11px] font-medium text-indigo-600 dark:text-indigo-400 whitespace-nowrap">
+                <span className="block text-[11px] font-medium text-indigo-600 dark:text-indigo-400 whitespace-nowrap leading-tight mt-0.5">
                   Studio
                 </span>
               </span>
@@ -97,7 +147,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               type="button"
               onClick={onCloseMobile}
               aria-label="Close navigation"
-              className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 cursor-pointer"
+              className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
@@ -106,57 +156,36 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {/* Navigation Links */}
         <nav
-          className="flex-1 px-3 py-4 space-y-1 overflow-y-auto"
+          className="flex-1 px-3 py-5 space-y-6 overflow-y-auto"
           aria-label="Primary navigation"
         >
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const isActive = activePage === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleSelect(item.id)}
-                title={isCompact ? item.label : undefined}
-                aria-current={isActive ? 'page' : undefined}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors cursor-pointer min-h-[40px] ${
-                  isCompact ? 'justify-center px-2' : ''
-                } ${
-                  isActive
-                    ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
-                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100'
-                }`}
-              >
-                <Icon
-                  className={`w-4 h-4 shrink-0 ${
-                    isActive
-                      ? 'text-indigo-600 dark:text-indigo-400'
-                      : 'text-slate-500 dark:text-slate-400'
-                  }`}
-                />
-                {!isCompact && (
-                  <span className="flex-1 text-left truncate whitespace-nowrap">
-                    {item.label}
-                  </span>
-                )}
-                {!isCompact && item.id === 'dataset-explorer' && (
-                  <span className="font-mono tabular-nums text-xs text-slate-400 dark:text-slate-500">
-                    {datasetCount}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+          <div className="space-y-1">
+            {!isCompact && (
+              <p className="px-3 pb-1.5 text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                Workspace
+              </p>
+            )}
+            {renderNavGroup(PRIMARY_ITEMS, isCompact)}
+          </div>
+
+          <div className="space-y-1 pt-4 border-t border-slate-100 dark:border-slate-800/70">
+            {!isCompact && (
+              <p className="px-3 pb-1.5 text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                Outputs &amp; System
+              </p>
+            )}
+            {renderNavGroup(SECONDARY_ITEMS, isCompact)}
+          </div>
         </nav>
 
         {/* Collapse Footer (Desktop) */}
         {!isMobile && (
-          <div className="p-3 border-t border-slate-200 dark:border-slate-800/90">
+          <div className="p-3 border-t border-slate-200/80 dark:border-slate-800/80">
             <button
               type="button"
               onClick={onToggleCollapse}
               aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-              className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100 transition-colors cursor-pointer ${
+              className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100 transition-colors cursor-pointer ${
                 isCompact ? 'justify-center' : ''
               }`}
             >
@@ -177,7 +206,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <>
-      {/* Desktop Sidebar */}
       <aside
         className={`hidden lg:block shrink-0 transition-[width] duration-200 no-print ${
           collapsed ? 'w-[72px]' : 'w-64'
@@ -186,7 +214,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="sticky top-0 h-screen">{renderContent(false)}</div>
       </aside>
 
-      {/* Mobile Drawer */}
       {mobileOpen && (
         <div
           className="fixed inset-0 z-40 lg:hidden flex no-print"
@@ -198,7 +225,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs"
             onClick={onCloseMobile}
           />
-          <div className="relative z-10 w-64 max-w-[80vw] h-full">
+          <div className="relative z-10 w-64 max-w-[80vw] h-full shadow-2xl">
             {renderContent(true)}
           </div>
         </div>

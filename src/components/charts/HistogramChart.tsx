@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useId, useMemo, useState } from 'react';
 import {
   HistogramBin,
   KdePoint,
@@ -44,6 +44,7 @@ export const HistogramChart: React.FC<HistogramChartProps> = ({
   compactControls = false,
 }) => {
   const [hoveredBin, setHoveredBin] = useState<HistogramBin | null>(null);
+  const gradId = useId().replace(/:/g, '');
 
   const bins = useMemo(
     () => computeHistogram(lengths, binCount),
@@ -73,14 +74,14 @@ export const HistogramChart: React.FC<HistogramChartProps> = ({
 
   const width = 820;
   const height = 360;
-  const margin = { top: 28, right: 24, bottom: 50, left: 68 };
+  const margin = { top: 30, right: 24, bottom: 50, left: 68 };
   const plotW = width - margin.left - margin.right;
   const plotH = height - margin.top - margin.bottom;
 
   const span = maxVal - minVal || 1;
   const xScale = (val: number) => margin.left + ((val - minVal) / span) * plotW;
 
-  const yMaxDisplay = showKde ? maxDensity * 1.1 : maxCount * 1.1;
+  const yMaxDisplay = showKde ? maxDensity * 1.12 : maxCount * 1.12;
 
   const yScale = (bin: HistogramBin) => {
     if (showKde) {
@@ -163,10 +164,10 @@ export const HistogramChart: React.FC<HistogramChartProps> = ({
   );
 
   return (
-    <div className="bg-white dark:bg-[#11172A] border border-slate-200 dark:border-slate-800/90 rounded-xl p-5 sm:p-6">
+    <div className="surface-card rounded-xl p-5 sm:p-6">
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-4 border-b border-slate-100 dark:border-slate-800/80">
         <div>
-          <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+          <h3 className="text-base font-semibold text-slate-900 dark:text-slate-50">
             {title}
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -177,9 +178,9 @@ export const HistogramChart: React.FC<HistogramChartProps> = ({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           {onBinCountChange && (
-            <label className="flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300">
+            <label className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800 text-xs font-medium text-slate-700 dark:text-slate-300">
               <span className="whitespace-nowrap">
                 Bins:{' '}
                 <span className="font-mono tabular-nums text-slate-900 dark:text-slate-100">
@@ -202,9 +203,9 @@ export const HistogramChart: React.FC<HistogramChartProps> = ({
             <button
               type="button"
               onClick={onToggleKde}
-              className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                 showKde
-                  ? 'bg-indigo-600 dark:bg-indigo-500 text-white border-indigo-600 dark:border-indigo-500'
+                  ? 'bg-indigo-600 dark:bg-indigo-500 text-white border-indigo-600 dark:border-indigo-500 shadow-xs'
                   : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
               }`}
             >
@@ -216,7 +217,7 @@ export const HistogramChart: React.FC<HistogramChartProps> = ({
             <button
               type="button"
               onClick={onToggleMarkers}
-              className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                 showMarkers
                   ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-900 dark:border-slate-100'
                   : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
@@ -230,9 +231,9 @@ export const HistogramChart: React.FC<HistogramChartProps> = ({
             <button
               type="button"
               onClick={onTogglePercentileLines}
-              className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                 showPercentileLines
-                  ? 'bg-violet-600 text-white border-violet-600'
+                  ? 'bg-violet-600 text-white border-violet-600 shadow-xs'
                   : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
               }`}
             >
@@ -256,6 +257,21 @@ export const HistogramChart: React.FC<HistogramChartProps> = ({
               role="img"
               aria-label="Title length distribution histogram"
             >
+              <defs>
+                <linearGradient id={`${gradId}-bar-light`} x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#3730a3" />
+                  <stop offset="100%" stopColor="#1e1b4b" />
+                </linearGradient>
+                <linearGradient id={`${gradId}-bar-dark`} x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#818cf8" stopOpacity="0.95" />
+                  <stop offset="100%" stopColor="#4338ca" stopOpacity="0.82" />
+                </linearGradient>
+                <linearGradient id={`${gradId}-kde-area`} x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#8b5cf6" stopOpacity="0.24" />
+                  <stop offset="100%" stopColor="#8b5cf6" stopOpacity="0.0" />
+                </linearGradient>
+              </defs>
+
               {/* Gridlines */}
               {yTicks.map((tick, idx) => (
                 <g key={idx}>
@@ -264,14 +280,15 @@ export const HistogramChart: React.FC<HistogramChartProps> = ({
                     y1={tick.y}
                     x2={width - margin.right}
                     y2={tick.y}
-                    className="stroke-slate-200 dark:stroke-slate-800"
+                    className="stroke-slate-200/80 dark:stroke-slate-800/80"
+                    strokeDasharray={idx === 0 ? undefined : '2 3'}
                     strokeWidth={1}
                   />
                   <text
                     x={margin.left - 10}
                     y={tick.y + 4}
                     textAnchor="end"
-                    className="fill-slate-500 dark:fill-slate-400 text-[11px] font-mono tabular-nums"
+                    className="fill-slate-400 dark:fill-slate-500 text-[11px] font-mono tabular-nums"
                   >
                     {formatYLabel(tick.value)}
                   </text>
@@ -282,25 +299,29 @@ export const HistogramChart: React.FC<HistogramChartProps> = ({
               {bins.map((bin) => {
                 const bx0 = xScale(bin.x0);
                 const bx1 = xScale(bin.x1);
-                const barW = Math.max(1.5, bx1 - bx0);
+                const gap = bins.length > 25 ? 1 : 2;
+                const barW = Math.max(1.5, bx1 - bx0 - gap);
                 const by = yScale(bin);
                 const barH = Math.max(0, margin.top + plotH - by);
                 const isHovered = hoveredBin?.index === bin.index;
+                const isDimmed = hoveredBin !== null && !isHovered;
 
                 return (
                   <rect
                     key={bin.index}
-                    x={bx0}
+                    x={bx0 + gap / 2}
                     y={by}
                     width={barW}
                     height={barH}
-                    rx={1.5}
+                    rx={2.5}
+                    style={{
+                      opacity: isDimmed ? 0.45 : 1,
+                    }}
                     className={`transition-all duration-150 cursor-pointer ${
                       isHovered
-                        ? 'fill-indigo-500 dark:fill-indigo-400'
-                        : 'fill-[#191970] dark:fill-indigo-600/85'
-                    } stroke-white dark:stroke-[#11172A]`}
-                    strokeWidth={0.85}
+                        ? 'fill-indigo-500 dark:fill-indigo-300'
+                        : 'fill-[#26237a] dark:fill-indigo-500/85'
+                    }`}
                     onMouseEnter={() => setHoveredBin(bin)}
                     onMouseLeave={() => setHoveredBin(null)}
                   />
@@ -311,15 +332,17 @@ export const HistogramChart: React.FC<HistogramChartProps> = ({
               {showKde && kdeAreaPath && (
                 <path
                   d={kdeAreaPath}
-                  className="fill-violet-500/15 dark:fill-violet-400/15 pointer-events-none"
+                  fill={`url(#${gradId}-kde-area)`}
+                  className="pointer-events-none"
                 />
               )}
               {showKde && kdePath && (
                 <path
                   d={kdePath}
                   fill="none"
-                  className="stroke-amber-600 dark:stroke-violet-400 pointer-events-none"
+                  className="stroke-amber-500 dark:stroke-violet-300 pointer-events-none"
                   strokeWidth={2.25}
+                  strokeLinecap="round"
                 />
               )}
 
@@ -335,15 +358,15 @@ export const HistogramChart: React.FC<HistogramChartProps> = ({
                         y1={margin.top}
                         x2={px}
                         y2={margin.top + plotH}
-                        className="stroke-violet-500/60 dark:stroke-violet-400/50"
+                        className="stroke-violet-500/55 dark:stroke-violet-400/45"
                         strokeWidth={1}
                         strokeDasharray="3 3"
                       />
                       <text
                         x={px}
-                        y={margin.top - 6}
+                        y={margin.top - 8}
                         textAnchor="middle"
-                        className="fill-violet-700 dark:fill-violet-300 text-[10px] font-mono tabular-nums"
+                        className="fill-violet-700 dark:fill-violet-300 text-[10px] font-mono tabular-nums font-medium"
                       >
                         {p.label}
                       </text>
@@ -359,7 +382,7 @@ export const HistogramChart: React.FC<HistogramChartProps> = ({
                     y1={margin.top}
                     x2={xScale(mean)}
                     y2={margin.top + plotH}
-                    className="stroke-slate-900 dark:stroke-slate-200"
+                    className="stroke-slate-900 dark:stroke-slate-100"
                     strokeWidth={1.5}
                     strokeDasharray="4 4"
                   />
@@ -371,7 +394,7 @@ export const HistogramChart: React.FC<HistogramChartProps> = ({
                     }
                     y={margin.top + 14}
                     textAnchor={xScale(mean) > width - 110 ? 'end' : 'start'}
-                    className="fill-slate-900 dark:fill-slate-100 text-[11px] font-mono tabular-nums font-medium"
+                    className="fill-slate-900 dark:fill-slate-100 text-[11px] font-mono tabular-nums font-semibold"
                   >
                     Mean {mean.toFixed(1)}
                   </text>
@@ -395,7 +418,7 @@ export const HistogramChart: React.FC<HistogramChartProps> = ({
                     textAnchor={
                       xScale(median) < margin.left + 90 ? 'start' : 'end'
                     }
-                    className="fill-sky-700 dark:fill-sky-300 text-[11px] font-mono tabular-nums font-medium"
+                    className="fill-sky-700 dark:fill-sky-300 text-[11px] font-mono tabular-nums font-semibold"
                   >
                     Median {median.toFixed(1)}
                   </text>
@@ -415,11 +438,17 @@ export const HistogramChart: React.FC<HistogramChartProps> = ({
                       className="stroke-rose-600 dark:stroke-rose-400"
                       strokeWidth={2}
                     />
+                    <circle
+                      cx={xScale(probeLength)}
+                      cy={margin.top + 6}
+                      r={3.5}
+                      className="fill-rose-600 dark:fill-rose-400"
+                    />
                     <text
                       x={
                         xScale(probeLength) > width - 120
-                          ? xScale(probeLength) - 6
-                          : xScale(probeLength) + 6
+                          ? xScale(probeLength) - 8
+                          : xScale(probeLength) + 8
                       }
                       y={margin.top + 44}
                       textAnchor={
@@ -458,7 +487,7 @@ export const HistogramChart: React.FC<HistogramChartProps> = ({
                       x={tx}
                       y={margin.top + plotH + 19}
                       textAnchor="middle"
-                      className="fill-slate-600 dark:fill-slate-400 text-[11px] font-mono tabular-nums"
+                      className="fill-slate-500 dark:fill-slate-400 text-[11px] font-mono tabular-nums"
                     >
                       {tick}
                     </text>
@@ -470,7 +499,7 @@ export const HistogramChart: React.FC<HistogramChartProps> = ({
                 x={margin.left + plotW / 2}
                 y={height - 10}
                 textAnchor="middle"
-                className="fill-slate-600 dark:fill-slate-400 text-xs font-medium"
+                className="fill-slate-500 dark:fill-slate-400 text-xs font-medium"
               >
                 title_length (characters)
               </text>
@@ -480,7 +509,7 @@ export const HistogramChart: React.FC<HistogramChartProps> = ({
                 y={margin.top + plotH / 2}
                 textAnchor="middle"
                 transform={`rotate(-90 18 ${margin.top + plotH / 2})`}
-                className="fill-slate-600 dark:fill-slate-400 text-xs font-medium"
+                className="fill-slate-500 dark:fill-slate-400 text-xs font-medium"
               >
                 {showKde ? 'Estimated Density' : 'Observed Count'}
               </text>
@@ -490,14 +519,15 @@ export const HistogramChart: React.FC<HistogramChartProps> = ({
           <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400 min-h-[28px]">
             {hoveredBin ? (
               <div className="flex flex-wrap items-center gap-3 font-mono tabular-nums">
-                <span className="text-slate-900 dark:text-slate-100 font-medium">
-                  Bin [{hoveredBin.x0.toFixed(1)}, {hoveredBin.x1.toFixed(1)})
-                  chars
+                <span className="text-slate-900 dark:text-slate-100 font-semibold">
+                  [{hoveredBin.x0.toFixed(1)}, {hoveredBin.x1.toFixed(1)}) chars
                 </span>
                 <span aria-hidden="true">·</span>
                 <span>{hoveredBin.count.toLocaleString()} titles</span>
                 <span aria-hidden="true">·</span>
-                <span>{hoveredBin.percentage.toFixed(2)}% share</span>
+                <span className="text-indigo-600 dark:text-indigo-400 font-medium">
+                  {hoveredBin.percentage.toFixed(2)}% share
+                </span>
                 <span aria-hidden="true">·</span>
                 <span>density {hoveredBin.density.toFixed(5)}</span>
               </div>
@@ -507,8 +537,8 @@ export const HistogramChart: React.FC<HistogramChartProps> = ({
                 share.
               </span>
             )}
-            <div className="flex items-center gap-3">
-              <span>{showKde ? 'Mode: Density + KDE' : 'Mode: Observed Counts'}</span>
+            <div className="text-slate-400 dark:text-slate-500">
+              {showKde ? 'Mode: Density + KDE' : 'Mode: Observed Counts'}
             </div>
           </div>
         </div>

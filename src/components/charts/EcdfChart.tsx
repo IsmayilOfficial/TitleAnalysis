@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useId, useMemo, useState } from 'react';
 import { EcdfPoint, FullStats } from '../../types/analysis';
 import { computeEcdf } from '../../lib/titleAnalysis';
 
@@ -8,6 +8,7 @@ interface EcdfChartProps {
 
 export const EcdfChart: React.FC<EcdfChartProps> = ({ stats }) => {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const gradId = useId().replace(/:/g, '');
 
   const points: EcdfPoint[] = useMemo(() => {
     if (!stats || stats.sortedValues.length === 0) return [];
@@ -16,7 +17,7 @@ export const EcdfChart: React.FC<EcdfChartProps> = ({ stats }) => {
 
   if (!stats || points.length === 0) {
     return (
-      <div className="bg-white dark:bg-[#11172A] border border-slate-200 dark:border-slate-800/90 rounded-xl p-6 text-sm text-slate-500 dark:text-slate-400">
+      <div className="surface-card rounded-xl p-6 text-sm text-slate-500 dark:text-slate-400">
         No observations available for cumulative distribution.
       </div>
     );
@@ -50,19 +51,19 @@ export const EcdfChart: React.FC<EcdfChartProps> = ({ stats }) => {
   const activePoint = hoverIdx !== null ? points[hoverIdx] : null;
 
   return (
-    <div className="bg-white dark:bg-[#11172A] border border-slate-200 dark:border-slate-800/90 rounded-xl p-5 sm:p-6">
+    <div className="surface-card rounded-xl p-5 sm:p-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-slate-100 dark:border-slate-800/80">
         <div>
-          <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+          <h3 className="text-base font-semibold text-slate-900 dark:text-slate-50">
             Cumulative Distribution (ECDF)
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
             Percentage of titles at or below each character length threshold.
           </p>
         </div>
-        <div className="text-xs font-mono tabular-nums text-slate-600 dark:text-slate-300">
+        <div className="text-xs font-mono tabular-nums text-indigo-700 dark:text-indigo-300 font-medium">
           {activePoint
-            ? `≤ ${activePoint.x.toFixed(0)} chars: ${activePoint.cumulativePct.toFixed(1)}% of titles`
+            ? `≤ ${activePoint.x.toFixed(0)} chars: ${activePoint.cumulativePct.toFixed(1)}%`
             : `Median (50%): ${stats.median.toFixed(1)} chars`}
         </div>
       </div>
@@ -75,6 +76,13 @@ export const EcdfChart: React.FC<EcdfChartProps> = ({ stats }) => {
           aria-label="Empirical cumulative distribution curve"
           onMouseLeave={() => setHoverIdx(null)}
         >
+          <defs>
+            <linearGradient id={`${gradId}-ecdf`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#6366f1" stopOpacity="0.22" />
+              <stop offset="100%" stopColor="#6366f1" stopOpacity="0.0" />
+            </linearGradient>
+          </defs>
+
           {[0, 25, 50, 75, 100].map((pct) => (
             <g key={pct}>
               <line
@@ -82,32 +90,30 @@ export const EcdfChart: React.FC<EcdfChartProps> = ({ stats }) => {
                 y1={yScale(pct)}
                 x2={width - margin.right}
                 y2={yScale(pct)}
-                className="stroke-slate-200 dark:stroke-slate-800"
+                className="stroke-slate-200/80 dark:stroke-slate-800/80"
+                strokeDasharray={pct === 0 ? undefined : '2 3'}
                 strokeWidth={1}
               />
               <text
                 x={margin.left - 8}
                 y={yScale(pct) + 4}
                 textAnchor="end"
-                className="fill-slate-500 dark:fill-slate-400 text-[11px] font-mono tabular-nums"
+                className="fill-slate-400 dark:fill-slate-500 text-[11px] font-mono tabular-nums"
               >
                 {pct}%
               </text>
             </g>
           ))}
 
-          <path
-            d={areaD}
-            className="fill-indigo-600/10 dark:fill-indigo-400/10"
-          />
+          <path d={areaD} fill={`url(#${gradId}-ecdf)`} />
           <path
             d={pathD}
             fill="none"
             className="stroke-indigo-600 dark:stroke-indigo-400"
-            strokeWidth={2.25}
+            strokeWidth={2.5}
+            strokeLinecap="round"
           />
 
-          {/* Interactive hit bands */}
           {points.map((pt, i) => {
             const bandW = plotW / points.length;
             return (
@@ -131,21 +137,26 @@ export const EcdfChart: React.FC<EcdfChartProps> = ({ stats }) => {
                 y1={margin.top}
                 x2={xScale(activePoint.x)}
                 y2={margin.top + plotH}
-                className="stroke-violet-500 dark:stroke-violet-400"
+                className="stroke-violet-500/70 dark:stroke-violet-400/70"
                 strokeWidth={1}
                 strokeDasharray="3 3"
               />
               <circle
                 cx={xScale(activePoint.x)}
                 cy={yScale(activePoint.cumulativePct)}
+                r={8}
+                className="fill-indigo-500/20 dark:fill-indigo-400/20"
+              />
+              <circle
+                cx={xScale(activePoint.x)}
+                cy={yScale(activePoint.cumulativePct)}
                 r={4.5}
-                className="fill-indigo-600 dark:fill-indigo-400 stroke-white dark:stroke-[#11172A]"
+                className="fill-indigo-600 dark:fill-indigo-400 stroke-white dark:stroke-[#0D1324]"
                 strokeWidth={2}
               />
             </g>
           )}
 
-          {/* X Axis ticks */}
           <line
             x1={margin.left}
             y1={margin.top + plotH}
@@ -162,7 +173,7 @@ export const EcdfChart: React.FC<EcdfChartProps> = ({ stats }) => {
                 x={xScale(xVal)}
                 y={margin.top + plotH + 18}
                 textAnchor="middle"
-                className="fill-slate-600 dark:fill-slate-400 text-[11px] font-mono tabular-nums"
+                className="fill-slate-500 dark:fill-slate-400 text-[11px] font-mono tabular-nums"
               >
                 {Math.round(xVal)}
               </text>
@@ -173,7 +184,7 @@ export const EcdfChart: React.FC<EcdfChartProps> = ({ stats }) => {
             x={margin.left + plotW / 2}
             y={height - 6}
             textAnchor="middle"
-            className="fill-slate-600 dark:fill-slate-400 text-xs font-medium"
+            className="fill-slate-500 dark:fill-slate-400 text-xs font-medium"
           >
             Character Length
           </text>

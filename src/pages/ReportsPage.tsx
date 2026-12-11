@@ -49,7 +49,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
 
   if (!stats) {
     return (
-      <div className="bg-white dark:bg-[#11172A] border border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+      <div className="surface-card rounded-xl p-8 text-center text-sm text-slate-500 dark:text-slate-400">
         No active dataset statistics available to generate a report.
       </div>
     );
@@ -58,7 +58,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
   return (
     <div className="space-y-6">
       {/* Export Actions Bar (Hidden when printing PDF) */}
-      <section className="bg-white dark:bg-[#11172A] border border-slate-200 dark:border-slate-800/90 rounded-xl p-6 no-print">
+      <section className="surface-card rounded-xl p-6 no-print">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-100 dark:border-slate-800/80">
           <div>
             <h1 className="text-xl font-bold text-slate-900 dark:text-slate-50">
@@ -145,7 +145,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       </section>
 
       {/* Printable Report Preview */}
-      <article className="bg-white dark:bg-[#11172A] border border-slate-200 dark:border-slate-800/90 rounded-xl p-6 sm:p-8 space-y-6 print-only-full">
+      <article className="surface-card rounded-xl p-6 sm:p-8 space-y-6 print-only-full">
         <header className="pb-5 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
           <div>
             <p className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">

@@ -152,9 +152,9 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   return (
     <div className="space-y-6">
       {/* Top Welcome & Dataset Banner */}
-      <section className="bg-white dark:bg-[#11172A] border border-slate-200 dark:border-slate-800/90 rounded-xl p-6">
+      <section className="surface-card rounded-xl p-6 sm:p-7 relative overflow-hidden">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-          <div className="space-y-1.5 max-w-2xl">
+          <div className="space-y-2 max-w-2xl">
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
               <span className="font-medium text-indigo-600 dark:text-indigo-400">
                 {PROVENANCE_LABELS[dataset.provenance]}
@@ -164,7 +164,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                 Updated {new Date(dataset.updatedAt).toLocaleDateString()}
               </span>
             </div>
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-50 text-balance">
+            <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight text-slate-900 dark:text-slate-50 text-balance leading-tight">
               {dataset.name}
             </h1>
             <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
@@ -172,7 +172,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <select
               value={dataset.id}
               onChange={(e) => onSelectDataset(e.target.value)}
@@ -189,7 +189,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             <button
               type="button"
               onClick={onTriggerCsvUpload}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-600 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-gradient-to-b from-indigo-600 to-indigo-700 hover:from-indigo-500 hover:to-indigo-600 dark:from-indigo-500 dark:to-indigo-600 dark:hover:from-indigo-400 dark:hover:to-indigo-500 rounded-lg shadow-sm shadow-indigo-600/20 transition-all whitespace-nowrap cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5" />
               Import Dataset
@@ -218,20 +218,22 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             return (
               <div
                 key={card.label}
-                className="bg-white dark:bg-[#11172A] border border-slate-200 dark:border-slate-800/90 rounded-xl p-4 hover:border-indigo-300 dark:hover:border-indigo-700/70 transition-colors"
+                className="surface-card rounded-xl p-5 hover:-translate-y-0.5 transition-all duration-150"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
                     {card.label}
                   </span>
-                  <Icon className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  <span className="w-7 h-7 rounded-lg bg-indigo-50 dark:bg-indigo-500/12 flex items-center justify-center shrink-0">
+                    <Icon className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                  </span>
                 </div>
-                <div className="mt-2 flex items-baseline gap-1.5">
-                  <span className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-50">
+                <div className="mt-3 flex items-baseline gap-1.5">
+                  <span className="text-2xl font-bold font-mono tabular-nums tracking-tight text-slate-900 dark:text-slate-50">
                     {card.value}
                   </span>
                   {card.unit && (
-                    <span className="text-xs text-slate-500 dark:text-slate-400">
+                    <span className="text-xs text-slate-400 dark:text-slate-500">
                       {card.unit}
                     </span>
                   )}
@@ -244,7 +246,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           })}
         </section>
       ) : (
-        <div className="bg-white dark:bg-[#11172A] border border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center">
+        <div className="surface-card rounded-xl p-8 text-center">
           <p className="text-sm text-slate-600 dark:text-slate-400">
             The selected dataset has no valid title records. Import a CSV or switch
             datasets to compute KPIs.
@@ -270,10 +272,9 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
       {/* Percentile Insights + Statistical Summary */}
       {stats && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* C. Percentile Insights */}
-          <section className="lg:col-span-7 bg-white dark:bg-[#11172A] border border-slate-200 dark:border-slate-800/90 rounded-xl p-6">
+          <section className="lg:col-span-7 surface-card rounded-xl p-6">
             <div className="pb-4 border-b border-slate-100 dark:border-slate-800/80">
-              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-50">
                 Percentile Insights
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -282,7 +283,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
               </p>
             </div>
 
-            <div className="mt-4 space-y-3.5">
+            <div className="mt-5 space-y-4">
               {corePercentiles.map((item) => {
                 const widthPct =
                   stats.max > stats.min
@@ -293,10 +294,10 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                       )
                     : 100;
                 return (
-                  <div key={item.label} className="space-y-1">
+                  <div key={item.label} className="space-y-1.5">
                     <div className="flex items-center justify-between text-xs">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="font-mono font-semibold text-indigo-700 dark:text-indigo-300 w-9 shrink-0">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="font-mono font-semibold text-indigo-600 dark:text-indigo-400 w-9 shrink-0">
                           {item.label}
                         </span>
                         <span className="text-slate-600 dark:text-slate-400 truncate">
@@ -307,9 +308,9 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                         {item.value.toFixed(1)} chars
                       </span>
                     </div>
-                    <div className="h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                    <div className="h-2 bg-slate-100 dark:bg-slate-800/90 rounded-full overflow-hidden">
                       <div
-                        className="h-full bg-indigo-600 dark:bg-indigo-500 rounded-full transition-all duration-300"
+                        className="h-full bg-gradient-to-r from-indigo-600 to-violet-500 dark:from-indigo-500 dark:to-violet-400 rounded-full transition-all duration-300"
                         style={{ width: `${widthPct}%` }}
                       />
                     </div>
@@ -319,11 +320,10 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             </div>
           </section>
 
-          {/* D. Statistical Summary */}
-          <section className="lg:col-span-5 bg-white dark:bg-[#11172A] border border-slate-200 dark:border-slate-800/90 rounded-xl p-6">
+          <section className="lg:col-span-5 surface-card rounded-xl p-6">
             <div className="pb-4 border-b border-slate-100 dark:border-slate-800/80 flex items-center justify-between">
               <div>
-                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-50">
                   Statistical Summary
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -403,10 +403,10 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 
       {/* E. Dataset Insights & Provenance */}
       {stats && (
-        <section className="bg-white dark:bg-[#11172A] border border-slate-200 dark:border-slate-800/90 rounded-xl p-6">
+        <section className="surface-card rounded-xl p-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-slate-100 dark:border-slate-800/80">
             <div>
-              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-50">
                 Dataset Insights &amp; Quality Audit
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">

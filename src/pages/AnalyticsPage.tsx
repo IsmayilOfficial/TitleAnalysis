@@ -80,7 +80,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
   return (
     <div className="space-y-6">
       {/* Analytics Controls Bar */}
-      <section className="bg-white dark:bg-[#11172A] border border-slate-200 dark:border-slate-800/90 rounded-xl p-5">
+      <section className="surface-card rounded-xl p-5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
             <h1 className="text-xl font-bold text-slate-900 dark:text-slate-50">
@@ -195,7 +195,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
 
       {/* Outlier Detection Details */}
       {filteredStats && (
-        <section className="bg-white dark:bg-[#11172A] border border-slate-200 dark:border-slate-800/90 rounded-xl p-6">
+        <section className="surface-card rounded-xl p-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-slate-100 dark:border-slate-800/80">
             <div>
               <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
@@ -265,7 +265,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
 
       {/* Side-by-Side Distribution Comparison */}
       <section className="space-y-4">
-        <div className="bg-white dark:bg-[#11172A] border border-slate-200 dark:border-slate-800/90 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="surface-card rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
               Dataset Distribution Comparison
@@ -298,7 +298,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
         />
 
         {filteredStats && compareStats && (
-          <div className="bg-white dark:bg-[#11172A] border border-slate-200 dark:border-slate-800/90 rounded-xl p-5 overflow-x-auto">
+          <div className="surface-card rounded-xl p-5 overflow-x-auto">
             <table className="w-full text-xs">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">

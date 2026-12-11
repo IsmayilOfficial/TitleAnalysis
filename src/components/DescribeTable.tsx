@@ -52,7 +52,7 @@ export const DescribeTable: React.FC<DescribeTableProps> = ({
 
   if (!stats) {
     return (
-      <div className="bg-white dark:bg-[#11172A] border border-slate-200 dark:border-slate-800/90 rounded-xl p-6">
+      <div className="surface-card rounded-xl p-6">
         <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
           Descriptive Summary Table
         </h3>
@@ -125,7 +125,7 @@ export const DescribeTable: React.FC<DescribeTableProps> = ({
   ];
 
   return (
-    <div className="bg-white dark:bg-[#11172A] border border-slate-200 dark:border-slate-800/90 rounded-xl p-5 sm:p-6 flex flex-col">
+    <div className="surface-card rounded-xl p-5 sm:p-6 flex flex-col">
       <div className="flex items-start justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800/80">
         <div>
           <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">

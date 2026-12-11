@@ -241,7 +241,7 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
       {/* CSV Dropzone & Manual Creator */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
         {/* Dropzone */}
-        <section className="xl:col-span-7 bg-white dark:bg-[#11172A] border border-slate-200 dark:border-slate-800/90 rounded-xl p-6">
+        <section className="xl:col-span-7 surface-card rounded-xl p-6">
           <div className="flex items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800/80">
             <div>
               <h1 className="text-xl font-bold text-slate-900 dark:text-slate-50">
@@ -313,7 +313,7 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
         </section>
 
         {/* Manual Paste Creator */}
-        <section className="xl:col-span-5 bg-white dark:bg-[#11172A] border border-slate-200 dark:border-slate-800/90 rounded-xl p-6">
+        <section className="xl:col-span-5 surface-card rounded-xl p-6">
           <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
             Quick Batch Paste
           </h2>
@@ -370,7 +370,7 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
 
       {/* Staged CSV Mapping & Validation Preview */}
       {stagedCsv && stagedExtraction && (
-        <section className="bg-white dark:bg-[#11172A] border border-indigo-300 dark:border-indigo-700/80 rounded-xl p-6 space-y-5">
+        <section className="surface-card ring-1 ring-indigo-500/25 dark:ring-indigo-400/25 rounded-xl p-6 space-y-5">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-100 dark:border-slate-800">
             <div className="flex items-center gap-3">
               <FileSpreadsheet className="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0" />
@@ -558,7 +558,7 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
       )}
 
       {/* Dataset Library Switcher */}
-      <section className="bg-white dark:bg-[#11172A] border border-slate-200 dark:border-slate-800/90 rounded-xl p-6">
+      <section className="surface-card rounded-xl p-6">
         <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800/80">
           <div className="flex items-center gap-2">
             <Database className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
@@ -628,7 +628,7 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
       </section>
 
       {/* Active Dataset Records & Validation Inspector */}
-      <section className="bg-white dark:bg-[#11172A] border border-slate-200 dark:border-slate-800/90 rounded-xl p-6">
+      <section className="surface-card rounded-xl p-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800/80">
           <div>
             <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">

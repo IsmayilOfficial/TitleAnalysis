@@ -333,7 +333,7 @@ export function App() {
   }, [pushToast]);
 
   return (
-    <div className="min-h-screen flex bg-slate-50 dark:bg-[#070B14] text-slate-900 dark:text-slate-100">
+    <div className="min-h-screen flex bg-[#f7f8fb] dark:bg-[#060913] text-slate-900 dark:text-slate-100">
       <input
         ref={quickCsvInputRef}
         type="file"

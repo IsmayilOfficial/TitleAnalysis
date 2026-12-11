@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useId, useMemo } from 'react';
 import { DatasetEntry } from '../../types/analysis';
 import { computeGaussianKde, computeHistogram } from '../../lib/titleAnalysis';
 
@@ -13,6 +13,8 @@ export const ComparisonOverlayChart: React.FC<ComparisonOverlayChartProps> = ({
   secondary,
   binCount,
 }) => {
+  const gradId = useId().replace(/:/g, '');
+
   const { domainMin, domainMax, primaryKde, secondaryKde, primaryBins, secondaryBins, maxDensity } =
     useMemo(() => {
       const allMin = Math.min(
@@ -68,11 +70,16 @@ export const ComparisonOverlayChart: React.FC<ComparisonOverlayChartProps> = ({
       )
       .join(' ');
 
+  const toArea = (pts: Array<{ x: number; density: number }>) => {
+    if (pts.length === 0) return '';
+    return `${toPath(pts)} L ${xScale(pts[pts.length - 1].x).toFixed(2)} ${margin.top + plotH} L ${xScale(pts[0].x).toFixed(2)} ${margin.top + plotH} Z`;
+  };
+
   return (
-    <div className="bg-white dark:bg-[#11172A] border border-slate-200 dark:border-slate-800/90 rounded-xl p-5 sm:p-6">
+    <div className="surface-card rounded-xl p-5 sm:p-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-slate-100 dark:border-slate-800/80">
         <div>
-          <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+          <h3 className="text-base font-semibold text-slate-900 dark:text-slate-50">
             Normalized Density Comparison
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -99,6 +106,17 @@ export const ComparisonOverlayChart: React.FC<ComparisonOverlayChartProps> = ({
           role="img"
           aria-label="Normalized density comparison chart"
         >
+          <defs>
+            <linearGradient id={`${gradId}-p`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#6366f1" stopOpacity="0.18" />
+              <stop offset="100%" stopColor="#6366f1" stopOpacity="0.0" />
+            </linearGradient>
+            <linearGradient id={`${gradId}-s`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#10b981" stopOpacity="0.16" />
+              <stop offset="100%" stopColor="#10b981" stopOpacity="0.0" />
+            </linearGradient>
+          </defs>
+
           {[0, 0.25, 0.5, 0.75, 1].map((frac, idx) => {
             const val = maxDensity * frac;
             const y = yScale(val);
@@ -109,14 +127,15 @@ export const ComparisonOverlayChart: React.FC<ComparisonOverlayChartProps> = ({
                   y1={y}
                   x2={width - margin.right}
                   y2={y}
-                  className="stroke-slate-200 dark:stroke-slate-800"
+                  className="stroke-slate-200/80 dark:stroke-slate-800/80"
+                  strokeDasharray={idx === 0 ? undefined : '2 3'}
                   strokeWidth={1}
                 />
                 <text
                   x={margin.left - 8}
                   y={y + 4}
                   textAnchor="end"
-                  className="fill-slate-500 dark:fill-slate-400 text-[10px] font-mono tabular-nums"
+                  className="fill-slate-400 dark:fill-slate-500 text-[10px] font-mono tabular-nums"
                 >
                   {val.toFixed(4)}
                 </text>
@@ -131,7 +150,7 @@ export const ComparisonOverlayChart: React.FC<ComparisonOverlayChartProps> = ({
               y={yScale(b.density)}
               width={Math.max(1, xScale(b.x1) - xScale(b.x0))}
               height={Math.max(0, margin.top + plotH - yScale(b.density))}
-              className="fill-indigo-500/20 dark:fill-indigo-400/20"
+              className="fill-indigo-500/14 dark:fill-indigo-400/14"
             />
           ))}
 
@@ -142,27 +161,35 @@ export const ComparisonOverlayChart: React.FC<ComparisonOverlayChartProps> = ({
               y={yScale(b.density)}
               width={Math.max(1, xScale(b.x1) - xScale(b.x0))}
               height={Math.max(0, margin.top + plotH - yScale(b.density))}
-              className="fill-emerald-500/20 dark:fill-emerald-400/20"
+              className="fill-emerald-500/14 dark:fill-emerald-400/14"
             />
           ))}
 
           {primaryKde.length > 0 && (
-            <path
-              d={toPath(primaryKde)}
-              fill="none"
-              className="stroke-indigo-600 dark:stroke-indigo-400"
-              strokeWidth={2.25}
-            />
+            <>
+              <path d={toArea(primaryKde)} fill={`url(#${gradId}-p)`} />
+              <path
+                d={toPath(primaryKde)}
+                fill="none"
+                className="stroke-indigo-600 dark:stroke-indigo-400"
+                strokeWidth={2.5}
+                strokeLinecap="round"
+              />
+            </>
           )}
 
           {secondaryKde.length > 0 && (
-            <path
-              d={toPath(secondaryKde)}
-              fill="none"
-              className="stroke-emerald-600 dark:stroke-emerald-400"
-              strokeWidth={2.25}
-              strokeDasharray="5 3"
-            />
+            <>
+              <path d={toArea(secondaryKde)} fill={`url(#${gradId}-s)`} />
+              <path
+                d={toPath(secondaryKde)}
+                fill="none"
+                className="stroke-emerald-600 dark:stroke-emerald-400"
+                strokeWidth={2.25}
+                strokeDasharray="5 3"
+                strokeLinecap="round"
+              />
+            </>
           )}
 
           <line
@@ -181,7 +208,7 @@ export const ComparisonOverlayChart: React.FC<ComparisonOverlayChartProps> = ({
                 x={xScale(xVal)}
                 y={margin.top + plotH + 18}
                 textAnchor="middle"
-                className="fill-slate-600 dark:fill-slate-400 text-[11px] font-mono tabular-nums"
+                className="fill-slate-500 dark:fill-slate-400 text-[11px] font-mono tabular-nums"
               >
                 {Math.round(xVal)}
               </text>
@@ -191,7 +218,7 @@ export const ComparisonOverlayChart: React.FC<ComparisonOverlayChartProps> = ({
             x={margin.left + plotW / 2}
             y={height - 6}
             textAnchor="middle"
-            className="fill-slate-600 dark:fill-slate-400 text-xs font-medium"
+            className="fill-slate-500 dark:fill-slate-400 text-xs font-medium"
           >
             Character Length
           </text>

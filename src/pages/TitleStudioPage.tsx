@@ -113,7 +113,7 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
   return (
     <div className="space-y-6">
       {/* Main Title Workbench */}
-      <section className="bg-white dark:bg-[#11172A] border border-slate-200 dark:border-slate-800/90 rounded-xl p-6">
+      <section className="surface-card rounded-xl p-6">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-slate-100 dark:border-slate-800/80">
           <div>
             <h1 className="text-xl font-bold text-slate-900 dark:text-slate-50">
@@ -279,11 +279,11 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
               )}
             </div>
 
-            <div className="relative pt-4 pb-6">
-              <div className="h-3 rounded-full bg-slate-100 dark:bg-slate-800 relative overflow-hidden flex">
-                <div className="h-full bg-slate-300/60 dark:bg-slate-700/60 w-[25%]" />
-                <div className="h-full bg-indigo-500/25 dark:bg-indigo-500/30 w-[50%]" />
-                <div className="h-full bg-violet-500/25 dark:bg-violet-500/30 w-[25%]" />
+            <div className="relative pt-4 pb-7">
+              <div className="h-3 rounded-full bg-slate-100 dark:bg-slate-800/90 relative overflow-hidden flex ring-1 ring-inset ring-slate-200/70 dark:ring-white/[0.06]">
+                <div className="h-full bg-gradient-to-r from-slate-200/80 to-slate-300/70 dark:from-slate-700/40 dark:to-slate-700/70 w-[25%]" />
+                <div className="h-full bg-gradient-to-r from-indigo-500/25 via-indigo-500/35 to-violet-500/30 dark:from-indigo-500/30 dark:via-indigo-500/45 dark:to-violet-500/35 w-[50%]" />
+                <div className="h-full bg-gradient-to-r from-violet-500/30 to-rose-500/25 dark:from-violet-500/35 dark:to-rose-500/30 w-[25%]" />
               </div>
 
               {/* Quartile ticks */}
@@ -313,9 +313,9 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
               {analysis.charCount > 0 && (
                 <div
                   style={{ left: `${gaugePercent}%` }}
-                  className="absolute top-2.5 -translate-x-1/2 transition-all duration-200"
+                  className="absolute top-2 -translate-x-1/2 transition-all duration-200"
                 >
-                  <div className="w-4 h-6 rounded bg-rose-600 dark:bg-rose-500 border-2 border-white dark:border-[#11172A] shadow-sm" />
+                  <div className="w-3.5 h-7 rounded-full bg-gradient-to-b from-rose-500 to-rose-600 border-2 border-white dark:border-[#0d1324] shadow-[0_2px_8px_rgba(244,63,94,0.45)]" />
                 </div>
               )}
             </div>
@@ -348,7 +348,7 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
       {/* Multiple Title Comparison + History */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* Comparison Table */}
-        <section className="xl:col-span-8 bg-white dark:bg-[#11172A] border border-slate-200 dark:border-slate-800/90 rounded-xl p-6">
+        <section className="xl:col-span-8 surface-card rounded-xl p-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800/80">
             <div>
               <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
@@ -463,7 +463,7 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
         </section>
 
         {/* Recent History */}
-        <section className="xl:col-span-4 bg-white dark:bg-[#11172A] border border-slate-200 dark:border-slate-800/90 rounded-xl p-6">
+        <section className="xl:col-span-4 surface-card rounded-xl p-6">
           <div className="flex items-center justify-between gap-2 pb-4 border-b border-slate-100 dark:border-slate-800/80">
             <div className="flex items-center gap-2">
               <History className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />

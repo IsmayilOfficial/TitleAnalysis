@@ -1,0 +1,23 @@
+# TitleAnalysis Studio
+
+> Client-side YouTube Title Intelligence & Statistical Analytics Platform built with React, TypeScript, Vite, and Tailwind CSS.
+
+## Summary
+TitleAnalysis Studio transforms YouTube title CSV datasets into interactive statistical insights, distribution charts, and real-time title length benchmarks—running 100% locally in the browser without uploading files to external servers.
+
+## Core Capabilities
+- **Overview Dashboard**: Displays total titles, mean, median, sample standard deviation (`ddof=1`), min/max bounds, interactive histogram + Gaussian KDE density overlay, percentile breakdowns (P10, P25, P50, P75, P90, P95), and statistical summaries.
+- **Advanced Analytics**: Supports character range filtering, customizable histogram bin counts, Box Plot quartiles, Tukey 1.5x IQR outlier detection, ECDF cumulative curves, and side-by-side dataset comparison.
+- **Title Studio**: Measures draft YouTube titles (Unicode code-point length, characters without spaces, word count, average word length, longest word, z-score, and exact percentile placement against the active dataset) plus multi-variation comparison and local history.
+- **Dataset Explorer**: Drag-and-drop CSV importer supporting UTF-8 and ISO-8859-1 (latin1) files up to 250,000 rows with delimiter detection, column mapping, duplicate detection, and quick batch title paste.
+- **Reports & Exports**: Exports descriptive statistics, percentiles, distribution bins, and title comparisons as CSV, JSON, or print-ready PDF reports.
+
+## Data Provenance Policy
+- Clearly distinguishes real user-imported CSV records from the built-in synthetic 40,739-row baseline reconstructed from the original `Title Analysis.ipynb` summary statistics.
+- Never presents title character length alone as a guarantee of YouTube views, CTR, or search ranking.
+
+## Ideal Queries & Use Cases
+- YouTube title length analysis and percentile benchmarking
+- Visualizing right-skewed video title distributions with histograms and KDE
+- Comparing draft YouTube titles side-by-side before publishing
+- Exploring large trending YouTube CSV datasets (`USvideos.csv`, `russia.csv`, etc.) offline in the browser

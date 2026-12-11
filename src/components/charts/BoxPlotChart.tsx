@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { FullStats } from '../../types/analysis';
 
 interface BoxPlotChartProps {
@@ -6,17 +6,19 @@ interface BoxPlotChartProps {
 }
 
 export const BoxPlotChart: React.FC<BoxPlotChartProps> = ({ stats }) => {
+  const gradId = useId().replace(/:/g, '');
+
   if (!stats || stats.count === 0) {
     return (
-      <div className="bg-white dark:bg-[#11172A] border border-slate-200 dark:border-slate-800/90 rounded-xl p-6 text-sm text-slate-500 dark:text-slate-400">
+      <div className="surface-card rounded-xl p-6 text-sm text-slate-500 dark:text-slate-400">
         No observations available for box plot analysis.
       </div>
     );
   }
 
   const width = 760;
-  const height = 210;
-  const margin = { top: 28, right: 28, bottom: 44, left: 28 };
+  const height = 216;
+  const margin = { top: 30, right: 28, bottom: 44, left: 28 };
   const plotW = width - margin.left - margin.right;
 
   const domainMin = stats.min;
@@ -29,8 +31,8 @@ export const BoxPlotChart: React.FC<BoxPlotChartProps> = ({ stats }) => {
   const whiskerLow = Math.max(stats.min, stats.outliers.lowerFence);
   const whiskerHigh = Math.min(stats.max, stats.outliers.upperFence);
 
-  const centerY = 92;
-  const boxHeight = 46;
+  const centerY = 96;
+  const boxHeight = 48;
 
   const xTicks = Array.from({ length: 6 }, (_, i) => {
     const val = domainMin + (span * i) / 5;
@@ -38,10 +40,10 @@ export const BoxPlotChart: React.FC<BoxPlotChartProps> = ({ stats }) => {
   });
 
   return (
-    <div className="bg-white dark:bg-[#11172A] border border-slate-200 dark:border-slate-800/90 rounded-xl p-5 sm:p-6">
+    <div className="surface-card rounded-xl p-5 sm:p-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-slate-100 dark:border-slate-800/80">
         <div>
-          <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+          <h3 className="text-base font-semibold text-slate-900 dark:text-slate-50">
             Box &amp; Whisker Plot (1.5×IQR Fences)
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -63,46 +65,53 @@ export const BoxPlotChart: React.FC<BoxPlotChartProps> = ({ stats }) => {
           role="img"
           aria-label="Box plot of title character lengths"
         >
-          {/* Whisker Line */}
+          <defs>
+            <linearGradient id={`${gradId}-iqr`} x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stopColor="#6366f1" stopOpacity="0.18" />
+              <stop offset="50%" stopColor="#8b5cf6" stopOpacity="0.28" />
+              <stop offset="100%" stopColor="#6366f1" stopOpacity="0.18" />
+            </linearGradient>
+          </defs>
+
           <line
             x1={xScale(whiskerLow)}
             y1={centerY}
             x2={xScale(whiskerHigh)}
             y2={centerY}
-            className="stroke-slate-400 dark:stroke-slate-500"
+            className="stroke-slate-300 dark:stroke-slate-600"
             strokeWidth={2}
           />
 
-          {/* Whisker Caps */}
           <line
             x1={xScale(whiskerLow)}
             y1={centerY - 14}
             x2={xScale(whiskerLow)}
             y2={centerY + 14}
-            className="stroke-slate-500 dark:stroke-slate-400"
+            className="stroke-slate-400 dark:stroke-slate-500"
             strokeWidth={2}
+            strokeLinecap="round"
           />
           <line
             x1={xScale(whiskerHigh)}
             y1={centerY - 14}
             x2={xScale(whiskerHigh)}
             y2={centerY + 14}
-            className="stroke-slate-500 dark:stroke-slate-400"
+            className="stroke-slate-400 dark:stroke-slate-500"
             strokeWidth={2}
+            strokeLinecap="round"
           />
 
-          {/* IQR Box (Q1 to Q3) */}
           <rect
             x={xScale(stats.q1)}
             y={centerY - boxHeight / 2}
             width={Math.max(2, xScale(stats.q3) - xScale(stats.q1))}
             height={boxHeight}
-            rx={4}
-            className="fill-indigo-600/20 dark:fill-indigo-500/25 stroke-indigo-600 dark:stroke-indigo-400"
+            rx={6}
+            fill={`url(#${gradId}-iqr)`}
+            className="stroke-indigo-600 dark:stroke-indigo-400"
             strokeWidth={2}
           />
 
-          {/* Median Line */}
           <line
             x1={xScale(stats.median)}
             y1={centerY - boxHeight / 2}
@@ -112,14 +121,12 @@ export const BoxPlotChart: React.FC<BoxPlotChartProps> = ({ stats }) => {
             strokeWidth={3}
           />
 
-          {/* Mean Diamond */}
           <polygon
-            points={`${xScale(stats.mean)},${centerY - 6} ${xScale(stats.mean) + 6},${centerY} ${xScale(stats.mean)},${centerY + 6} ${xScale(stats.mean) - 6},${centerY}`}
-            className="fill-amber-500 dark:fill-amber-400 stroke-white dark:stroke-[#11172A]"
+            points={`${xScale(stats.mean)},${centerY - 6.5} ${xScale(stats.mean) + 6.5},${centerY} ${xScale(stats.mean)},${centerY + 6.5} ${xScale(stats.mean) - 6.5},${centerY}`}
+            className="fill-amber-500 dark:fill-amber-400 stroke-white dark:stroke-[#0D1324]"
             strokeWidth={1.5}
           />
 
-          {/* Sample Outlier Points */}
           {stats.outliers.sampleOutliers.map((val, idx) => (
             <circle
               key={`${val}-${idx}`}
@@ -130,18 +137,17 @@ export const BoxPlotChart: React.FC<BoxPlotChartProps> = ({ stats }) => {
             />
           ))}
 
-          {/* Top Value Labels */}
           <text
             x={xScale(stats.q1)}
             y={centerY - boxHeight / 2 - 10}
             textAnchor="middle"
-            className="fill-slate-600 dark:fill-slate-400 text-[10px] font-mono tabular-nums"
+            className="fill-slate-500 dark:fill-slate-400 text-[10px] font-mono tabular-nums"
           >
             Q1 {stats.q1.toFixed(0)}
           </text>
           <text
             x={xScale(stats.median)}
-            y={centerY - boxHeight / 2 - 22}
+            y={centerY - boxHeight / 2 - 23}
             textAnchor="middle"
             className="fill-indigo-700 dark:fill-indigo-300 text-[11px] font-mono tabular-nums font-semibold"
           >
@@ -151,12 +157,11 @@ export const BoxPlotChart: React.FC<BoxPlotChartProps> = ({ stats }) => {
             x={xScale(stats.q3)}
             y={centerY - boxHeight / 2 - 10}
             textAnchor="middle"
-            className="fill-slate-600 dark:fill-slate-400 text-[10px] font-mono tabular-nums"
+            className="fill-slate-500 dark:fill-slate-400 text-[10px] font-mono tabular-nums"
           >
             Q3 {stats.q3.toFixed(0)}
           </text>
 
-          {/* Axis */}
           <line
             x1={margin.left}
             y1={height - margin.bottom}
@@ -179,7 +184,7 @@ export const BoxPlotChart: React.FC<BoxPlotChartProps> = ({ stats }) => {
                 x={xScale(tick)}
                 y={height - margin.bottom + 18}
                 textAnchor="middle"
-                className="fill-slate-600 dark:fill-slate-400 text-[11px] font-mono tabular-nums"
+                className="fill-slate-500 dark:fill-slate-400 text-[11px] font-mono tabular-nums"
               >
                 {tick}
               </text>
@@ -188,7 +193,7 @@ export const BoxPlotChart: React.FC<BoxPlotChartProps> = ({ stats }) => {
         </svg>
       </div>
 
-      <div className="mt-2 flex flex-wrap items-center gap-4 text-xs text-slate-500 dark:text-slate-400">
+      <div className="mt-2 pt-3 border-t border-slate-100 dark:border-slate-800/80 flex flex-wrap items-center gap-4 text-xs text-slate-500 dark:text-slate-400">
         <span className="font-mono tabular-nums">
           Lower fence: {stats.outliers.lowerFence.toFixed(1)}
         </span>

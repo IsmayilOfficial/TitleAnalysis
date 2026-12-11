@@ -30,7 +30,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
   return (
     <div className="max-w-4xl space-y-6">
-      <section className="bg-white dark:bg-[#11172A] border border-slate-200 dark:border-slate-800/90 rounded-xl p-6">
+      <section className="surface-card rounded-xl p-6">
         <h1 className="text-xl font-bold text-slate-900 dark:text-slate-50">
           Workspace Settings
         </h1>
