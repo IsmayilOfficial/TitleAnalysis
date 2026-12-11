@@ -1,5 +1,6 @@
 {
   "name": "TitleAnalysis",
   "description": "YouTube title length statistical analysis and distribution explorer.",
-  "requestFramePermissions": []
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

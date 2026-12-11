@@ -1,7 +1,9 @@
 import {
   AppSettings,
   DatasetEntry,
+  SavedTitleCollection,
   TitleHistoryEntry,
+  TitleScoringWeights,
   TitleVariation,
 } from '../types/analysis';
 
@@ -9,6 +11,10 @@ const SETTINGS_KEY = 'ta_studio_settings_v1';
 const HISTORY_KEY = 'ta_studio_history_v1';
 const VARIATIONS_KEY = 'ta_studio_variations_v1';
 const DATASETS_KEY = 'ta_studio_datasets_v1';
+const STOPWORDS_CUSTOM_KEY = 'ta_studio_custom_stopwords_v1';
+const STOPWORDS_DISABLED_KEY = 'ta_studio_disabled_stopwords_v1';
+const COLLECTIONS_KEY = 'ta_studio_collections_v1';
+const SCORING_WEIGHTS_KEY = 'ta_studio_scoring_weights_v1';
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'system',
@@ -17,6 +23,14 @@ export const DEFAULT_SETTINGS: AppSettings = {
   defaultShowKde: false,
   defaultShowMarkers: true,
   defaultCsvEncoding: 'iso-8859-1',
+};
+
+export const DEFAULT_SCORING_WEIGHTS: TitleScoringWeights = {
+  lengthSuitability: 35,
+  readability: 25,
+  keywordRelevance: 20,
+  structuralDiversity: 10,
+  referenceSimilarity: 10,
 };
 
 export function loadSettings(): AppSettings {
@@ -50,7 +64,7 @@ export function loadTitleHistory(): TitleHistoryEntry[] {
 
 export function saveTitleHistory(entries: TitleHistoryEntry[]): void {
   try {
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(entries.slice(0, 50)));
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(entries.slice(0, 60)));
   } catch {
     // ignore
   }
@@ -100,8 +114,7 @@ export function loadCustomDatasets(): DatasetEntry[] {
 }
 
 /**
- * Attempts to persist user-imported datasets locally.
- * Returns true if persisted, false if browser localStorage quota was exceeded.
+ * Fallback persistence in localStorage for small datasets or when IndexedDB is unavailable.
  */
 export function saveCustomDatasets(datasets: DatasetEntry[]): boolean {
   try {
@@ -109,7 +122,6 @@ export function saveCustomDatasets(datasets: DatasetEntry[]): boolean {
       .filter((d) => !d.isBuiltIn)
       .map((d) => ({
         ...d,
-        // Cap persisted raw preview to keep localStorage lightweight
         rawCsvPreview: d.rawCsvPreview
           ? {
               ...d.rawCsvPreview,
@@ -121,5 +133,95 @@ export function saveCustomDatasets(datasets: DatasetEntry[]): boolean {
     return true;
   } catch {
     return false;
+  }
+}
+
+export function loadCustomStopWords(): string[] {
+  try {
+    const raw = localStorage.getItem(STOPWORDS_CUSTOM_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveCustomStopWords(words: string[]): void {
+  try {
+    localStorage.setItem(STOPWORDS_CUSTOM_KEY, JSON.stringify(words));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadDisabledDefaultStopWords(): string[] {
+  try {
+    const raw = localStorage.getItem(STOPWORDS_DISABLED_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveDisabledDefaultStopWords(words: string[]): void {
+  try {
+    localStorage.setItem(STOPWORDS_DISABLED_KEY, JSON.stringify(words));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadTitleCollections(): SavedTitleCollection[] {
+  try {
+    const raw = localStorage.getItem(COLLECTIONS_KEY);
+    if (!raw) {
+      const now = new Date().toISOString();
+      return [
+        {
+          id: 'col-launch-bench',
+          name: 'Channel Benchmark Drafts',
+          description: 'Starter collection for comparing short vs. descriptive title formats.',
+          titles: [
+            'How Creators Test YouTube Title Lengths Using Real Benchmarks',
+            'I Analyzed 40,739 YouTube Titles — Here Is the Data',
+          ],
+          createdAt: now,
+          updatedAt: now,
+        },
+      ];
+    }
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveTitleCollections(collections: SavedTitleCollection[]): void {
+  try {
+    localStorage.setItem(COLLECTIONS_KEY, JSON.stringify(collections.slice(0, 30)));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadScoringWeights(): TitleScoringWeights {
+  try {
+    const raw = localStorage.getItem(SCORING_WEIGHTS_KEY);
+    if (!raw) return DEFAULT_SCORING_WEIGHTS;
+    return { ...DEFAULT_SCORING_WEIGHTS, ...JSON.parse(raw) };
+  } catch {
+    return DEFAULT_SCORING_WEIGHTS;
+  }
+}
+
+export function saveScoringWeights(weights: TitleScoringWeights): void {
+  try {
+    localStorage.setItem(SCORING_WEIGHTS_KEY, JSON.stringify(weights));
+  } catch {
+    // ignore
   }
 }

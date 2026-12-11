@@ -2,37 +2,60 @@ import React, { useMemo } from 'react';
 import {
   Download,
   FileCode2,
+  FileDown,
   FileSpreadsheet,
+  GitCompare,
+  Hash,
   Printer,
 } from 'lucide-react';
 import {
   DatasetEntry,
   FullStats,
+  TitleScoringWeights,
   TitleVariation,
 } from '../types/analysis';
-import { analyzeSingleTitle, computeHistogram } from '../lib/titleAnalysis';
+import {
+  analyzeSingleTitle,
+  computeFullStats,
+  computeHistogram,
+} from '../lib/titleAnalysis';
+import { analyzeKeywordIntelligence } from '../lib/keywordIntelligence';
+import { analyzeReadability, scoreTitleWithConfig } from '../lib/titleScoring';
 import {
   exportHistogramBinsCsv,
   exportJsonReport,
+  exportKeywordsCsv,
+  exportMultiDatasetComparisonCsv,
+  exportOutliersCsv,
   exportPercentilesCsv,
+  exportScoredVariationsCsv,
+  exportSummaryAndPercentilesCsv,
   exportSummaryStatsCsv,
-  exportTitleComparisonsCsv,
 } from '../lib/exportUtils';
+import { exportStatisticalPdfReport } from '../lib/pdfReport';
 import { HistogramChart } from '../components/charts/HistogramChart';
 
 interface ReportsPageProps {
   dataset: DatasetEntry;
+  datasets: DatasetEntry[];
   stats: FullStats | null;
   binCount: number;
   variations: TitleVariation[];
+  scoringWeights: TitleScoringWeights;
+  customStopWords: string[];
+  disabledDefaultStopWords: string[];
   onNotify: (title: string, description?: string) => void;
 }
 
 export const ReportsPage: React.FC<ReportsPageProps> = ({
   dataset,
+  datasets,
   stats,
   binCount,
   variations,
+  scoringWeights,
+  customStopWords,
+  disabledDefaultStopWords,
   onNotify,
 }) => {
   const bins = useMemo(
@@ -40,10 +63,51 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
     [dataset.lengths, binCount],
   );
 
-  const variationAnalyses = useMemo(
-    () => variations.map((v) => analyzeSingleTitle(v.title, stats)),
-    [variations, stats],
+  const keywordIntel = useMemo(
+    () =>
+      dataset.records.length > 0
+        ? analyzeKeywordIntelligence(
+            dataset.records,
+            customStopWords,
+            disabledDefaultStopWords,
+          )
+        : null,
+    [dataset.records, customStopWords, disabledDefaultStopWords],
   );
+
+  const scoredVariations = useMemo(
+    () =>
+      variations.map((v) => ({
+        analysis: analyzeSingleTitle(v.title, stats),
+        readability: analyzeReadability(v.title),
+        score: scoreTitleWithConfig(
+          v.title,
+          stats,
+          keywordIntel,
+          dataset.records,
+          scoringWeights,
+        ),
+      })),
+    [variations, stats, keywordIntel, dataset.records, scoringWeights],
+  );
+
+  const outlierRecords = useMemo(() => {
+    if (!stats || dataset.records.length === 0) return [];
+    const { lowerFence, upperFence } = stats.outliers;
+    return dataset.records.filter(
+      (r) => r.length < lowerFence || r.length > upperFence,
+    );
+  }, [stats, dataset.records]);
+
+  const comparisonEntries = useMemo(() => {
+    return datasets
+      .slice(0, 4)
+      .map((ds) => ({
+        dataset: ds,
+        stats: computeFullStats(ds.lengths),
+      }))
+      .filter((x): x is { dataset: DatasetEntry; stats: FullStats } => x.stats !== null);
+  }, [datasets]);
 
   const generatedTimestamp = useMemo(() => new Date().toLocaleString(), []);
 
@@ -62,25 +126,58 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-100 dark:border-slate-800/80">
           <div>
             <h1 className="text-xl font-bold text-slate-900 dark:text-slate-50">
-              Reports &amp; Data Exports
+              Report Center &amp; Data Exports
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Download structured CSV datasets, JSON bundles, or print a
-              formatted PDF report directly from live statistics.
+              Download statistical summaries, comparison matrices, keyword reports, outlier lists,
+              scored title reports, or print a formatted PDF.
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-600 rounded-lg transition-colors cursor-pointer whitespace-nowrap self-start lg:self-auto"
-          >
-            <Printer className="w-3.5 h-3.5" />
-            Print / Save PDF Report
-          </button>
+          <div className="flex flex-wrap items-center gap-2 self-start lg:self-auto">
+            <button
+              type="button"
+              onClick={() => {
+                const filename = exportStatisticalPdfReport({
+                  dataset,
+                  stats,
+                  bins,
+                  keywordIntel,
+                  scoredVariations,
+                  comparisonEntries,
+                });
+                onNotify('Downloaded PDF Report', filename);
+              }}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-600 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <FileDown className="w-3.5 h-3.5" />
+              Download PDF Report
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const filename = exportSummaryAndPercentilesCsv(dataset, stats);
+                onNotify('Exported Stats & Percentiles CSV', filename);
+              }}
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+              Export Stats &amp; Percentiles CSV
+            </button>
+
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              Print View
+            </button>
+          </div>
         </div>
 
-        <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+        <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <button
             type="button"
             onClick={() => {
@@ -90,7 +187,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
             className="flex items-center gap-2 px-3.5 py-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
           >
             <FileSpreadsheet className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-            <span className="truncate">Summary Stats CSV</span>
+            <span className="truncate">Statistical Summary CSV</span>
           </button>
 
           <button
@@ -119,27 +216,74 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
 
           <button
             type="button"
-            disabled={variationAnalyses.length === 0}
+            disabled={comparisonEntries.length < 2}
             onClick={() => {
-              exportTitleComparisonsCsv(dataset, variationAnalyses);
-              onNotify('Exported Title Comparisons CSV');
+              exportMultiDatasetComparisonCsv(comparisonEntries);
+              onNotify('Exported Dataset Comparison CSV');
+            }}
+            className="flex items-center gap-2 px-3.5 py-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg disabled:opacity-40 transition-colors cursor-pointer"
+          >
+            <GitCompare className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+            <span className="truncate">Dataset Comparison CSV</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={!keywordIntel || keywordIntel.totalTitlesAnalyzed === 0}
+            onClick={() => {
+              if (keywordIntel) {
+                exportKeywordsCsv(dataset, keywordIntel);
+                onNotify('Exported Keyword Report CSV');
+              }
+            }}
+            className="flex items-center gap-2 px-3.5 py-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg disabled:opacity-40 transition-colors cursor-pointer"
+          >
+            <Hash className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+            <span className="truncate">Keyword Report CSV</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={outlierRecords.length === 0}
+            onClick={() => {
+              exportOutliersCsv(dataset, stats, outlierRecords);
+              onNotify('Exported Outlier Titles CSV');
             }}
             className="flex items-center gap-2 px-3.5 py-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg disabled:opacity-40 transition-colors cursor-pointer"
           >
             <Download className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-            <span className="truncate">Title Comparisons CSV</span>
+            <span className="truncate">Outliers Report CSV</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={scoredVariations.length === 0}
+            onClick={() => {
+              exportScoredVariationsCsv(dataset, scoredVariations);
+              onNotify('Exported Title Analysis Report CSV');
+            }}
+            className="flex items-center gap-2 px-3.5 py-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg disabled:opacity-40 transition-colors cursor-pointer"
+          >
+            <Download className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+            <span className="truncate">Title Analysis Report CSV</span>
           </button>
 
           <button
             type="button"
             onClick={() => {
-              exportJsonReport(dataset, stats, bins, variationAnalyses);
+              exportJsonReport(
+                dataset,
+                stats,
+                bins,
+                scoredVariations.map((s) => s.analysis),
+                keywordIntel,
+              );
               onNotify('Exported Full JSON Report');
             }}
             className="flex items-center gap-2 px-3.5 py-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
           >
             <FileCode2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-            <span className="truncate">Full Report JSON</span>
+            <span className="truncate">Full Bundle JSON</span>
           </button>
         </div>
       </section>
@@ -149,14 +293,13 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
         <header className="pb-5 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
           <div>
             <p className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">
-              TitleAnalysis Studio · Statistical Report
+              TitleAnalysis Studio · Intelligence Report
             </p>
             <h2 className="text-2xl font-bold text-slate-900 dark:text-slate-50 mt-1">
               {dataset.name}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              Provenance: {dataset.provenance} · Column:{' '}
-              {dataset.quality.titleColumn ?? 'title'}
+              Provenance: {dataset.provenance} · Column: {dataset.quality.titleColumn ?? 'title'}
             </p>
           </div>
           <div className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
@@ -202,6 +345,124 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
           compactControls={true}
         />
 
+        {/* Active Dataset Metadata & Statistical Summary Tables */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 mb-2">
+              Active Dataset Metadata &amp; Quality
+            </h3>
+            <table className="w-full text-xs border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                <tr>
+                  <td className="py-1.5 px-3 font-medium text-slate-500">Dataset Name</td>
+                  <td className="py-1.5 px-3 text-right font-medium text-slate-900 dark:text-slate-100">
+                    {dataset.name}
+                  </td>
+                </tr>
+                <tr>
+                  <td className="py-1.5 px-3 font-medium text-slate-500">Provenance</td>
+                  <td className="py-1.5 px-3 text-right font-mono text-slate-700 dark:text-slate-300">
+                    {dataset.provenance}
+                  </td>
+                </tr>
+                <tr>
+                  <td className="py-1.5 px-3 font-medium text-slate-500">Valid / Unique Titles</td>
+                  <td className="py-1.5 px-3 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                    {dataset.quality.validCount.toLocaleString()} /{' '}
+                    {dataset.quality.uniqueTitleCount.toLocaleString()}
+                  </td>
+                </tr>
+                <tr>
+                  <td className="py-1.5 px-3 font-medium text-slate-500">Mapped Columns</td>
+                  <td className="py-1.5 px-3 text-right font-mono text-slate-700 dark:text-slate-300">
+                    {[
+                      dataset.quality.titleColumn ?? 'title',
+                      dataset.quality.dateColumn,
+                      dataset.quality.outcomeColumn,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </td>
+                </tr>
+                <tr>
+                  <td className="py-1.5 px-3 font-medium text-slate-500">Duplicates / Invalid</td>
+                  <td className="py-1.5 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                    {dataset.quality.duplicateCount.toLocaleString()} dup ·{' '}
+                    {dataset.quality.invalidRows.toLocaleString()} inv
+                  </td>
+                </tr>
+                <tr>
+                  <td className="py-1.5 px-3 font-medium text-slate-500">Encoding / Storage</td>
+                  <td className="py-1.5 px-3 text-right font-mono text-slate-700 dark:text-slate-300">
+                    {dataset.quality.encoding ?? 'utf-8'} ·{' '}
+                    {dataset.storageBackend ?? (dataset.isBuiltIn ? 'builtin' : 'localstorage')}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 mb-2">
+              Descriptive Statistics Summary
+            </h3>
+            <table className="w-full text-xs border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono tabular-nums">
+                <tr>
+                  <td className="py-1.5 px-3 font-sans font-medium text-slate-500">
+                    Mean / Median
+                  </td>
+                  <td className="py-1.5 px-3 text-right text-slate-900 dark:text-slate-100">
+                    {stats.mean.toFixed(2)} / {stats.median.toFixed(1)} ch
+                  </td>
+                </tr>
+                <tr>
+                  <td className="py-1.5 px-3 font-sans font-medium text-slate-500">
+                    Std Dev / Sample Variance
+                  </td>
+                  <td className="py-1.5 px-3 text-right text-slate-900 dark:text-slate-100">
+                    {stats.std.toFixed(2)} / {stats.variance.toFixed(2)}
+                  </td>
+                </tr>
+                <tr>
+                  <td className="py-1.5 px-3 font-sans font-medium text-slate-500">
+                    Q1 / Q3 / IQR
+                  </td>
+                  <td className="py-1.5 px-3 text-right text-slate-900 dark:text-slate-100">
+                    {stats.q1.toFixed(1)} / {stats.q3.toFixed(1)} / {stats.iqr.toFixed(1)}
+                  </td>
+                </tr>
+                <tr>
+                  <td className="py-1.5 px-3 font-sans font-medium text-slate-500">
+                    Mode(s) &amp; Skewness (G1)
+                  </td>
+                  <td className="py-1.5 px-3 text-right text-slate-900 dark:text-slate-100">
+                    {stats.modes.length > 0 ? stats.modes.slice(0, 3).join(', ') : 'None'} ·{' '}
+                    {stats.skewness !== null ? stats.skewness.toFixed(3) : 'N/A'}
+                  </td>
+                </tr>
+                <tr>
+                  <td className="py-1.5 px-3 font-sans font-medium text-slate-500">
+                    Tukey Fences (1.5×IQR)
+                  </td>
+                  <td className="py-1.5 px-3 text-right text-slate-900 dark:text-slate-100">
+                    [{stats.outliers.lowerFence.toFixed(1)}, {stats.outliers.upperFence.toFixed(1)}]
+                  </td>
+                </tr>
+                <tr>
+                  <td className="py-1.5 px-3 font-sans font-medium text-slate-500">
+                    Detected Outliers
+                  </td>
+                  <td className="py-1.5 px-3 text-right text-slate-900 dark:text-slate-100">
+                    {stats.outliers.totalOutlierCount.toLocaleString()} (
+                    {stats.outliers.outlierPercentage.toFixed(2)}%)
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           <div>
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 mb-2">
@@ -210,9 +471,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
             <table className="w-full text-xs border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
               <thead className="bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800">
                 <tr>
-                  <th className="py-2 px-3 text-left font-medium text-slate-500">
-                    Percentile
-                  </th>
+                  <th className="py-2 px-3 text-left font-medium text-slate-500">Percentile</th>
                   <th className="py-2 px-3 text-right font-medium text-slate-500">
                     Character Length
                   </th>
@@ -221,9 +480,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono tabular-nums">
                 {stats.percentiles.map((p) => (
                   <tr key={p.label}>
-                    <td className="py-1.5 px-3 text-slate-700 dark:text-slate-300">
-                      {p.label}
-                    </td>
+                    <td className="py-1.5 px-3 text-slate-700 dark:text-slate-300">{p.label}</td>
                     <td className="py-1.5 px-3 text-right text-slate-900 dark:text-slate-100">
                       {p.value.toFixed(2)}
                     </td>
@@ -252,8 +509,8 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                   Variance &amp; Standard Deviation
                 </dt>
                 <dd>
-                  Sample variance and sample standard deviation using Bessel
-                  correction (<code className="font-mono">ddof = 1</code>).
+                  Sample variance and sample standard deviation using Bessel correction (
+                  <code className="font-mono">ddof = 1</code>).
                 </dd>
               </div>
               <div>
@@ -270,51 +527,73 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                   Outliers &amp; Skewness
                 </dt>
                 <dd>
-                  Tukey 1.5×IQR fences; adjusted Fisher-Pearson sample skewness
-                  coefficient G1.
+                  Tukey 1.5×IQR fences; adjusted Fisher-Pearson sample skewness coefficient G1.
                 </dd>
               </div>
             </dl>
           </div>
         </div>
 
-        {variationAnalyses.length > 0 && (
+        {keywordIntel && keywordIntel.unigrams.length > 0 && (
           <div>
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 mb-2">
-              Title Studio Comparisons
+              Top Recurring Keywords
+            </h3>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+              {keywordIntel.unigrams.slice(0, 8).map((u) => (
+                <div
+                  key={u.term}
+                  className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 flex items-center justify-between"
+                >
+                  <span className="font-mono font-medium text-slate-800 dark:text-slate-200 truncate">
+                    {u.term}
+                  </span>
+                  <span className="font-mono text-slate-500">
+                    {u.count} ({u.documentPct.toFixed(0)}%)
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {scoredVariations.length > 0 && (
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 mb-2">
+              Title Studio Comparisons &amp; Scores
             </h3>
             <table className="w-full text-xs border border-slate-200 dark:border-slate-800">
               <thead className="bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800">
                 <tr>
-                  <th className="py-2 px-3 text-left font-medium text-slate-500">
-                    Title
-                  </th>
-                  <th className="py-2 px-3 text-right font-medium text-slate-500">
-                    Chars
-                  </th>
-                  <th className="py-2 px-3 text-right font-medium text-slate-500">
-                    Words
-                  </th>
-                  <th className="py-2 px-3 text-right font-medium text-slate-500">
-                    Percentile
-                  </th>
+                  <th className="py-2 px-3 text-left font-medium text-slate-500">Title</th>
+                  <th className="py-2 px-3 text-right font-medium text-slate-500">Chars</th>
+                  <th className="py-2 px-3 text-right font-medium text-slate-500">Words</th>
+                  <th className="py-2 px-3 text-right font-medium text-slate-500">Readability</th>
+                  <th className="py-2 px-3 text-right font-medium text-slate-500">Score</th>
+                  <th className="py-2 px-3 text-right font-medium text-slate-500">Percentile</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {variationAnalyses.map((a, idx) => (
+                {scoredVariations.map(({ analysis, readability, score }, idx) => (
                   <tr key={idx}>
                     <td className="py-2 px-3 text-slate-800 dark:text-slate-200">
-                      {a.title}
+                      {analysis.title}
                     </td>
                     <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                      {a.charCount}
+                      {analysis.charCount}
                     </td>
                     <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
-                      {a.wordCount}
+                      {analysis.wordCount}
+                    </td>
+                    <td className="py-2 px-3 text-right font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+                      {readability.score}
+                    </td>
+                    <td className="py-2 px-3 text-right font-mono tabular-nums font-semibold text-violet-600 dark:text-violet-400">
+                      {score.overallScore}
                     </td>
                     <td className="py-2 px-3 text-right font-mono tabular-nums text-indigo-600 dark:text-indigo-400">
-                      {a.percentileRank !== null
-                        ? `${a.percentileRank.toFixed(1)}%`
+                      {analysis.percentileRank !== null
+                        ? `${analysis.percentileRank.toFixed(1)}%`
                         : '—'}
                     </td>
                   </tr>

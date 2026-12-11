@@ -1,0 +1,236 @@
+import express from 'express';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { GoogleGenAI, Type } from '@google/genai';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = Number(process.env.PORT || 3000);
+const isProduction = process.env.NODE_ENV === 'production';
+
+interface AnalystDatasetContext {
+  datasetName: string;
+  provenance: string;
+  rowCount: number;
+  mean: number;
+  median: number;
+  std: number;
+  min: number;
+  max: number;
+  q1: number;
+  q3: number;
+  iqr: number;
+  skewness: number | null;
+  percentiles: Array<{ label: string; value: number }>;
+  outliers: {
+    lowerFence: number;
+    upperFence: number;
+    lowerOutlierCount: number;
+    upperOutlierCount: number;
+    totalOutlierCount: number;
+  };
+  topKeywords: Array<{ term: string; count: number; pct: number }>;
+  topBigrams: Array<{ term: string; count: number }>;
+  patterns: Array<{ label: string; count: number; pct: number; meanLength: number }>;
+  trendSummary?: {
+    hasDates: boolean;
+    periodCount: number;
+    earliestLabel?: string;
+    latestLabel?: string;
+    meanDelta?: number;
+  };
+}
+
+interface AnalystHistoryTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+function getGeminiClient(): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) return null;
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
+
+async function startServer() {
+  const app = express();
+  app.disable('x-powered-by');
+  app.use(express.json({ limit: '256kb' }));
+
+  app.get('/api/analyst/status', (_req, res) => {
+    const available = Boolean(process.env.GEMINI_API_KEY?.trim());
+    res.json({ available });
+  });
+
+  app.post('/api/analyst', async (req, res) => {
+    const body = req.body as {
+      question?: unknown;
+      datasetContext?: unknown;
+      history?: unknown;
+    };
+
+    if (typeof body?.question !== 'string' || body.question.trim().length === 0) {
+      res.status(400).json({ error: 'Please enter a valid question for the data analyst.' });
+      return;
+    }
+
+    const question = body.question.trim().slice(0, 1800);
+    const context = body.datasetContext as AnalystDatasetContext | undefined;
+
+    if (
+      !context ||
+      typeof context !== 'object' ||
+      typeof context.datasetName !== 'string' ||
+      typeof context.rowCount !== 'number'
+    ) {
+      res.status(400).json({ error: 'Missing computed dataset statistics context.' });
+      return;
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error:
+          'AI Data Analyst is not configured yet. Add GEMINI_API_KEY in Settings > Secrets to enable natural-language AI insights.',
+        code: 'MISSING_API_KEY',
+      });
+      return;
+    }
+
+    const sanitizedHistory: AnalystHistoryTurn[] = Array.isArray(body.history)
+      ? body.history
+          .filter(
+            (turn): turn is AnalystHistoryTurn =>
+              Boolean(turn) &&
+              typeof turn === 'object' &&
+              (turn.role === 'user' || turn.role === 'assistant') &&
+              typeof turn.content === 'string',
+          )
+          .slice(-6)
+          .map((t) => ({ role: t.role, content: t.content.slice(0, 800) }))
+      : [];
+
+    const systemInstruction = [
+      'You are the TitleAnalysis Studio Data Analyst.',
+      'You must ground every numerical statement strictly in the computed JSON dataset statistics provided.',
+      'Rules:',
+      '1. Never invent statistics, percentiles, or counts that are not present in the provided context.',
+      '2. Clearly separate observed dataset facts (exact numbers from context) from interpretive hypotheses or creative suggestions.',
+      '3. If provenance is "synthetic-baseline", explicitly remind the user when relevant that the baseline is reconstructed from summary statistics and contains no raw title strings.',
+      '4. Never claim that title length guarantees CTR, views, or YouTube search ranking.',
+      '5. Keep answers concise, clear, and practical for YouTube creators and analysts.',
+    ].join('\n');
+
+    const promptPayload = JSON.stringify(
+      {
+        activeDatasetStats: context,
+        recentConversation: sanitizedHistory,
+        userQuestion: question,
+      },
+      null,
+      2,
+    );
+
+    try {
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: promptPayload,
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              answer: {
+                type: Type.STRING,
+                description:
+                  'Clear, concise direct answer referencing exact computed statistics from the dataset.',
+              },
+              factualEvidence: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+                description:
+                  'Bullet list of strictly verified numbers/metrics directly observed in the dataset context.',
+              },
+              suggestions: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+                description:
+                  'Optional AI-generated editorial or analytical ideas clearly framed as suggestions rather than guaranteed outcomes.',
+              },
+              caveats: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+                description:
+                  'Important statistical limitations, provenance notes, or non-causal reminders.',
+              },
+            },
+            required: ['answer', 'factualEvidence', 'suggestions', 'caveats'],
+          },
+        },
+      });
+
+      const rawText = response.text ?? '';
+      let parsed: {
+        answer: string;
+        factualEvidence: string[];
+        suggestions: string[];
+        caveats: string[];
+      };
+
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        parsed = {
+          answer: rawText || 'Unable to parse structured analyst response.',
+          factualEvidence: [],
+          suggestions: [],
+          caveats: [],
+        };
+      }
+
+      res.json(parsed);
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Unexpected error calling Gemini API.';
+      res.status(502).json({
+        error: `AI Data Analyst request failed: ${message}`,
+      });
+    }
+  });
+
+  if (!isProduction) {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: {
+        middlewareMode: true,
+        hmr: false,
+      },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.join(__dirname, 'dist');
+    app.use(express.static(distDir));
+    app.get('/{*splat}', (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`TitleAnalysis Studio server listening on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
+});

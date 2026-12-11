@@ -7,6 +7,8 @@ export interface ParsedCsvResult {
   headers: string[];
   rows: string[][];
   suggestedTitleColumnIndex: number;
+  suggestedDateColumnIndex: number | null;
+  suggestedOutcomeColumnIndex: number | null;
   delimiter: string;
   totalRowsDetected: number;
   emptyRows: number;
@@ -17,6 +19,11 @@ export interface ExtractedColumnData {
   records: TitleRecord[];
   lengths: number[];
   quality: DatasetQualityReport;
+}
+
+export interface ExtractColumnOptions {
+  dateColumnIndex?: number | null;
+  outcomeColumnIndex?: number | null;
 }
 
 /**
@@ -45,6 +52,36 @@ export function detectCsvDelimiter(sampleText: string): string {
     }
   }
   return bestDelim;
+}
+
+/**
+ * Parses common ISO dates, YouTube export dates, and Kaggle YY.DD.MM trending dates.
+ */
+export function parseFlexibleDateToIso(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+
+  // Kaggle YouTube trending format: YY.DD.MM (e.g., 17.14.11 -> 2017-11-14)
+  const kaggleMatch = /^(\d{2})\.(\d{2})\.(\d{2})$/.exec(trimmed);
+  if (kaggleMatch) {
+    const year = 2000 + Number(kaggleMatch[1]);
+    const day = Number(kaggleMatch[2]);
+    const month = Number(kaggleMatch[3]);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      const d = new Date(Date.UTC(year, month - 1, day));
+      if (!Number.isNaN(d.getTime())) return d.toISOString();
+    }
+  }
+
+  // Standard ISO / RFC date strings (require at least year digits)
+  if (!/\d{4}/.test(trimmed)) return undefined;
+  const parsed = Date.parse(trimmed);
+  if (Number.isNaN(parsed)) return undefined;
+  const dateObj = new Date(parsed);
+  const yr = dateObj.getUTCFullYear();
+  if (yr < 2000 || yr > 2100) return undefined;
+  return dateObj.toISOString();
 }
 
 /**
@@ -131,6 +168,8 @@ export function parseCsvText(
       headers: [],
       rows: [],
       suggestedTitleColumnIndex: 0,
+      suggestedDateColumnIndex: null,
+      suggestedOutcomeColumnIndex: null,
       delimiter,
       totalRowsDetected: 0,
       emptyRows,
@@ -163,10 +202,37 @@ export function parseCsvText(
     suggestedTitleColumnIndex = 0;
   }
 
+  const dateColCandidates = [
+    'publish_time',
+    'published_at',
+    'trending_date',
+    'date',
+    'upload_date',
+    'created_at',
+    'published',
+  ];
+  const foundDateIdx = headers.findIndex(
+    (h, idx) =>
+      idx !== suggestedTitleColumnIndex &&
+      (dateColCandidates.includes(h.toLowerCase()) ||
+        h.toLowerCase().includes('date') ||
+        h.toLowerCase().includes('publish')),
+  );
+
+  const outcomeColCandidates = ['views', 'view_count', 'likes', 'score', 'impressions'];
+  const foundOutcomeIdx = headers.findIndex(
+    (h, idx) =>
+      idx !== suggestedTitleColumnIndex &&
+      idx !== foundDateIdx &&
+      outcomeColCandidates.includes(h.toLowerCase()),
+  );
+
   return {
     headers,
     rows: dataRows,
     suggestedTitleColumnIndex,
+    suggestedDateColumnIndex: foundDateIdx >= 0 ? foundDateIdx : null,
+    suggestedOutcomeColumnIndex: foundOutcomeIdx >= 0 ? foundOutcomeIdx : null,
     delimiter,
     totalRowsDetected,
     emptyRows,
@@ -175,21 +241,35 @@ export function parseCsvText(
 }
 
 /**
- * Extracts title records, duplicate counts, and invalid/missing values for a mapped column.
+ * Extracts title records, optional dates, optional numeric outcomes, duplicate counts,
+ * and invalid/missing values for a mapped column.
  */
 export function extractTitlesFromParsedCsv(
   parsed: ParsedCsvResult,
   columnIndex: number,
   encoding: 'utf-8' | 'iso-8859-1',
+  options?: ExtractColumnOptions,
 ): ExtractedColumnData {
   const records: TitleRecord[] = [];
   const lengths: number[] = [];
   const seen = new Set<string>();
   let invalidRows = 0;
   let duplicateCount = 0;
+  let datedRowCount = 0;
+  let outcomeRowCount = 0;
+
+  const dateColIdx =
+    options?.dateColumnIndex !== undefined
+      ? options.dateColumnIndex
+      : parsed.suggestedDateColumnIndex;
+  const outcomeColIdx =
+    options?.outcomeColumnIndex !== undefined
+      ? options.outcomeColumnIndex
+      : parsed.suggestedOutcomeColumnIndex;
 
   for (let i = 0; i < parsed.rows.length; i++) {
-    const rawCell = parsed.rows[i][columnIndex];
+    const row = parsed.rows[i];
+    const rawCell = row[columnIndex];
     if (rawCell === undefined || rawCell === null) {
       invalidRows++;
       continue;
@@ -205,11 +285,31 @@ export function extractTitlesFromParsedCsv(
       seen.add(trimmed);
     }
 
+    let publishedAt: string | undefined;
+    if (dateColIdx !== null && dateColIdx !== undefined && dateColIdx >= 0) {
+      publishedAt = parseFlexibleDateToIso(row[dateColIdx]);
+      if (publishedAt) datedRowCount++;
+    }
+
+    let views: number | undefined;
+    if (outcomeColIdx !== null && outcomeColIdx !== undefined && outcomeColIdx >= 0) {
+      const rawOutcome = (row[outcomeColIdx] ?? '').replace(/,/g, '').trim();
+      if (rawOutcome.length > 0) {
+        const parsedNum = Number(rawOutcome);
+        if (Number.isFinite(parsedNum) && parsedNum >= 0) {
+          views = parsedNum;
+          outcomeRowCount++;
+        }
+      }
+    }
+
     const len = getCodePointLength(trimmed);
     records.push({
       id: records.length,
       title: trimmed,
       length: len,
+      ...(publishedAt ? { publishedAt } : {}),
+      ...(views !== undefined ? { views } : {}),
     });
     lengths.push(len);
   }
@@ -229,6 +329,16 @@ export function extractTitlesFromParsedCsv(
       encoding,
       delimiter: parsed.delimiter,
       titleColumn: parsed.headers[columnIndex] ?? `column_${columnIndex + 1}`,
+      dateColumn:
+        dateColIdx !== null && dateColIdx !== undefined && dateColIdx >= 0
+          ? parsed.headers[dateColIdx]
+          : undefined,
+      datedRowCount: datedRowCount > 0 ? datedRowCount : undefined,
+      outcomeColumn:
+        outcomeColIdx !== null && outcomeColIdx !== undefined && outcomeColIdx >= 0
+          ? parsed.headers[outcomeColIdx]
+          : undefined,
+      outcomeRowCount: outcomeRowCount > 0 ? outcomeRowCount : undefined,
     },
   };
 }

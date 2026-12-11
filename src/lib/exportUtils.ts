@@ -2,7 +2,11 @@ import {
   DatasetEntry,
   FullStats,
   HistogramBin,
+  KeywordIntelligenceResult,
+  ReadabilityAnalysis,
   SingleTitleAnalysis,
+  TitleRecord,
+  TitleScoreBreakdown,
 } from '../types/analysis';
 
 function escapeCsvField(value: string | number): string {
@@ -69,6 +73,98 @@ export function exportSummaryStatsCsv(
   );
 }
 
+export function exportSummaryAndPercentilesCsv(
+  dataset: DatasetEntry,
+  stats: FullStats,
+): string {
+  const rows: Array<[string, string, string | number, string]> = [
+    ['dataset_metadata', 'dataset_name', dataset.name, 'Active dataset display name'],
+    ['dataset_metadata', 'dataset_id', dataset.id, 'Dataset identifier'],
+    ['dataset_metadata', 'provenance', dataset.provenance, 'Origin classification'],
+    ['dataset_metadata', 'generated_at', new Date().toISOString(), 'UTC export timestamp'],
+    [
+      'dataset_metadata',
+      'title_column',
+      dataset.quality.titleColumn ?? 'title',
+      'Mapped title column',
+    ],
+    [
+      'dataset_metadata',
+      'unique_titles',
+      dataset.quality.uniqueTitleCount,
+      `${dataset.quality.duplicateCount} duplicates detected`,
+    ],
+    ['descriptive_statistics', 'count', stats.count, 'Total observations (N)'],
+    ['descriptive_statistics', 'mean', stats.mean.toFixed(6), 'Arithmetic mean (chars)'],
+    ['descriptive_statistics', 'median', stats.median.toFixed(6), '50th percentile (chars)'],
+    [
+      'descriptive_statistics',
+      'mode',
+      stats.modes.length > 0 ? stats.modes.join(' | ') : 'None (no repeats)',
+      `Frequency: ${stats.modeFrequency}`,
+    ],
+    [
+      'descriptive_statistics',
+      'variance_sample',
+      stats.variance.toFixed(6),
+      'Sample variance (ddof = 1)',
+    ],
+    [
+      'descriptive_statistics',
+      'std_sample',
+      stats.std.toFixed(6),
+      'Sample standard deviation (ddof = 1)',
+    ],
+    ['descriptive_statistics', 'min', stats.min, 'Minimum title length (chars)'],
+    ['descriptive_statistics', 'q1_25', stats.q1.toFixed(6), 'First quartile (25th percentile)'],
+    ['descriptive_statistics', 'q3_75', stats.q3.toFixed(6), 'Third quartile (75th percentile)'],
+    ['descriptive_statistics', 'iqr', stats.iqr.toFixed(6), 'Interquartile range (Q3 - Q1)'],
+    ['descriptive_statistics', 'range', stats.range, 'Max - Min span (chars)'],
+    ['descriptive_statistics', 'max', stats.max, 'Maximum title length (chars)'],
+    [
+      'descriptive_statistics',
+      'skewness',
+      stats.skewness !== null ? stats.skewness.toFixed(6) : 'N/A',
+      'Adjusted Fisher-Pearson skewness G1',
+    ],
+    [
+      'descriptive_statistics',
+      'lower_fence_1_5_iqr',
+      stats.outliers.lowerFence.toFixed(6),
+      `${stats.outliers.lowerOutlierCount} low outliers`,
+    ],
+    [
+      'descriptive_statistics',
+      'upper_fence_1_5_iqr',
+      stats.outliers.upperFence.toFixed(6),
+      `${stats.outliers.upperOutlierCount} high outliers`,
+    ],
+    [
+      'descriptive_statistics',
+      'outlier_count',
+      stats.outliers.totalOutlierCount,
+      `${stats.outliers.outlierPercentage.toFixed(2)}% of observations`,
+    ],
+    ...stats.percentiles.map(
+      (p): [string, string, string, string] => [
+        'percentile_table',
+        p.label,
+        p.value.toFixed(6),
+        `${Math.round(p.percentile * 100)}th percentile (fraction ${p.percentile.toFixed(2)})`,
+      ],
+    ),
+  ];
+
+  const csv = [
+    'section,metric,value,detail',
+    ...rows.map((row) => row.map((cell) => escapeCsvField(cell)).join(',')),
+  ].join('\n');
+
+  const filename = `titleanalysis_stats_percentiles_${slugify(dataset.name)}.csv`;
+  triggerFileDownload(csv, filename, 'text/csv;charset=utf-8;');
+  return filename;
+}
+
 export function exportPercentilesCsv(
   dataset: DatasetEntry,
   stats: FullStats,
@@ -132,11 +228,202 @@ export function exportTitleComparisonsCsv(
   );
 }
 
+export function exportScoredVariationsCsv(
+  dataset: DatasetEntry,
+  rows: Array<{
+    analysis: SingleTitleAnalysis;
+    readability: ReadabilityAnalysis;
+    score: TitleScoreBreakdown;
+  }>,
+): void {
+  const lines = [
+    'title,characters,words,percentile_rank,readability_score,readability_band,intelligence_score,matched_keywords,position_label,dataset',
+    ...rows.map(({ analysis, readability, score }) =>
+      [
+        escapeCsvField(analysis.title),
+        analysis.charCount,
+        analysis.wordCount,
+        analysis.percentileRank !== null ? analysis.percentileRank.toFixed(2) : '',
+        readability.score,
+        escapeCsvField(readability.band),
+        score.overallScore,
+        escapeCsvField(score.matchedKeywords.join(' | ')),
+        escapeCsvField(analysis.positionLabel),
+        escapeCsvField(dataset.name),
+      ].join(','),
+    ),
+  ];
+  triggerFileDownload(
+    lines.join('\n'),
+    `titleanalysis_scored_titles_${slugify(dataset.name)}.csv`,
+    'text/csv;charset=utf-8;',
+  );
+}
+
+export function exportMultiDatasetComparisonCsv(
+  entries: Array<{ dataset: DatasetEntry; stats: FullStats }>,
+): void {
+  const headers = ['metric', ...entries.map((e) => escapeCsvField(e.dataset.name))];
+  const rows: Array<[string, ...(string | number)[]]> = [
+    ['provenance', ...entries.map((e) => e.dataset.provenance)],
+    ['count', ...entries.map((e) => e.stats.count)],
+    ['mean', ...entries.map((e) => e.stats.mean.toFixed(4))],
+    ['median', ...entries.map((e) => e.stats.median.toFixed(2))],
+    ['std_dev', ...entries.map((e) => e.stats.std.toFixed(4))],
+    ['variance', ...entries.map((e) => e.stats.variance.toFixed(4))],
+    ['min', ...entries.map((e) => e.stats.min)],
+    ['q1_25', ...entries.map((e) => e.stats.q1.toFixed(2))],
+    ['q3_75', ...entries.map((e) => e.stats.q3.toFixed(2))],
+    ['iqr', ...entries.map((e) => e.stats.iqr.toFixed(2))],
+    ['max', ...entries.map((e) => e.stats.max)],
+    [
+      'skewness',
+      ...entries.map((e) =>
+        e.stats.skewness !== null ? e.stats.skewness.toFixed(4) : 'N/A',
+      ),
+    ],
+    [
+      'outlier_pct',
+      ...entries.map((e) => e.stats.outliers.outlierPercentage.toFixed(2)),
+    ],
+  ];
+
+  const pLabels = entries[0]?.stats.percentiles.map((p) => p.label) ?? [];
+  for (const label of pLabels) {
+    rows.push([
+      `percentile_${label}`,
+      ...entries.map((e) => {
+        const match = e.stats.percentiles.find((p) => p.label === label);
+        return match ? match.value.toFixed(2) : '';
+      }),
+    ]);
+  }
+
+  const csv = [
+    headers.join(','),
+    ...rows.map((r) => r.map((cell) => escapeCsvField(cell)).join(',')),
+  ].join('\n');
+
+  triggerFileDownload(
+    csv,
+    'titleanalysis_dataset_comparison.csv',
+    'text/csv;charset=utf-8;',
+  );
+}
+
+export function exportKeywordsCsv(
+  dataset: DatasetEntry,
+  intel: KeywordIntelligenceResult,
+): void {
+  const lines = [
+    'type,term_or_phrase,occurrences,title_count,title_share_pct,avg_title_length',
+    ...intel.unigrams.map((u) =>
+      [
+        'unigram',
+        escapeCsvField(u.term),
+        u.count,
+        u.documentCount,
+        u.documentPct.toFixed(2),
+        u.avgTitleLength.toFixed(2),
+      ].join(','),
+    ),
+    ...intel.bigrams.map((b) =>
+      [
+        'bigram',
+        escapeCsvField(b.phrase),
+        b.count,
+        '',
+        b.pct.toFixed(2),
+        '',
+      ].join(','),
+    ),
+    ...intel.trigrams.map((t) =>
+      [
+        'trigram',
+        escapeCsvField(t.phrase),
+        t.count,
+        '',
+        t.pct.toFixed(2),
+        '',
+      ].join(','),
+    ),
+  ];
+
+  triggerFileDownload(
+    lines.join('\n'),
+    `titleanalysis_keywords_${slugify(dataset.name)}.csv`,
+    'text/csv;charset=utf-8;',
+  );
+}
+
+export function exportOutliersCsv(
+  dataset: DatasetEntry,
+  stats: FullStats,
+  records: TitleRecord[],
+): void {
+  const { lowerFence, upperFence } = stats.outliers;
+  const lines = [
+    'record_id,title,character_length,side,lower_fence,upper_fence,deviation_from_fence',
+    ...records.map((r) => {
+      const side = r.length < lowerFence ? 'Low' : 'High';
+      const deviation =
+        r.length < lowerFence ? lowerFence - r.length : r.length - upperFence;
+      return [
+        r.id + 1,
+        escapeCsvField(r.title),
+        r.length,
+        side,
+        lowerFence.toFixed(2),
+        upperFence.toFixed(2),
+        deviation.toFixed(2),
+      ].join(',');
+    }),
+  ];
+  triggerFileDownload(
+    lines.join('\n'),
+    `titleanalysis_outliers_${slugify(dataset.name)}.csv`,
+    'text/csv;charset=utf-8;',
+  );
+}
+
+export function exportDatasetRecordsCsv(dataset: DatasetEntry): void {
+  const hasDates = dataset.records.some((r) => Boolean(r.publishedAt));
+  const hasViews = dataset.records.some((r) => r.views !== undefined);
+  const headerCols = ['id', 'title', 'title_length'];
+  if (hasDates) headerCols.push('published_at');
+  if (hasViews) headerCols.push('outcome_value');
+
+  const lines = [headerCols.join(',')];
+  if (dataset.records.length > 0) {
+    for (const r of dataset.records) {
+      const row: Array<string | number> = [
+        r.id + 1,
+        escapeCsvField(r.title),
+        r.length,
+      ];
+      if (hasDates) row.push(escapeCsvField(r.publishedAt ?? ''));
+      if (hasViews) row.push(r.views !== undefined ? r.views : '');
+      lines.push(row.join(','));
+    }
+  } else {
+    dataset.lengths.forEach((len, idx) => {
+      lines.push(`${idx + 1},"",${len}`);
+    });
+  }
+
+  triggerFileDownload(
+    lines.join('\n'),
+    `titleanalysis_dataset_${slugify(dataset.name)}.csv`,
+    'text/csv;charset=utf-8;',
+  );
+}
+
 export function exportJsonReport(
   dataset: DatasetEntry,
   stats: FullStats,
   bins: HistogramBin[],
   analyses: SingleTitleAnalysis[],
+  keywordIntel?: KeywordIntelligenceResult | null,
 ): void {
   const payload = {
     generatedAt: new Date().toISOString(),
@@ -167,6 +454,17 @@ export function exportJsonReport(
     },
     histogramBins: bins,
     titleComparisons: analyses,
+    ...(keywordIntel
+      ? {
+          keywordSummary: {
+            totalTokens: keywordIntel.totalTokens,
+            uniqueTokens: keywordIntel.uniqueTokens,
+            topKeywords: keywordIntel.unigrams.slice(0, 20),
+            topBigrams: keywordIntel.bigrams.slice(0, 15),
+            patterns: keywordIntel.patterns,
+          },
+        }
+      : {}),
   };
 
   triggerFileDownload(

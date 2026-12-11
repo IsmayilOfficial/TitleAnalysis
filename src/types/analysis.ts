@@ -1,7 +1,10 @@
 export type PageId =
   | 'overview'
   | 'analytics'
+  | 'comparison'
+  | 'keywords'
   | 'title-studio'
+  | 'ai-analyst'
   | 'dataset-explorer'
   | 'reports'
   | 'settings';
@@ -18,6 +21,8 @@ export interface TitleRecord {
   id: number;
   title: string;
   length: number;
+  publishedAt?: string;
+  views?: number;
 }
 
 export interface DatasetQualityReport {
@@ -32,6 +37,10 @@ export interface DatasetQualityReport {
   encoding?: 'utf-8' | 'iso-8859-1';
   delimiter?: string;
   titleColumn?: string;
+  dateColumn?: string;
+  datedRowCount?: number;
+  outcomeColumn?: string;
+  outcomeRowCount?: number;
 }
 
 export interface DatasetEntry {
@@ -45,6 +54,7 @@ export interface DatasetEntry {
   lengths: number[];
   records: TitleRecord[];
   quality: DatasetQualityReport;
+  storageBackend?: 'builtin' | 'indexeddb' | 'localstorage' | 'session';
   rawCsvPreview?: {
     headers: string[];
     rows: string[][];
@@ -130,6 +140,15 @@ export interface TitleVariation {
   createdAt: string;
 }
 
+export interface SavedTitleCollection {
+  id: string;
+  name: string;
+  description: string;
+  titles: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface TitleHistoryEntry {
   id: string;
   title: string;
@@ -155,4 +174,132 @@ export interface ToastMessage {
   type: 'success' | 'error' | 'info';
   title: string;
   description?: string;
+}
+
+// --- Keyword Intelligence ---
+export interface KeywordEntry {
+  term: string;
+  count: number;
+  documentCount: number;
+  documentPct: number;
+  avgTitleLength: number;
+  avgOutcome: number | null;
+}
+
+export interface NgramEntry {
+  phrase: string;
+  count: number;
+  pct: number;
+}
+
+export interface WordLengthBucket {
+  label: string;
+  minLen: number;
+  maxLen: number;
+  count: number;
+  pct: number;
+}
+
+export interface TitlePatternStat {
+  id: string;
+  label: string;
+  description: string;
+  count: number;
+  pct: number;
+  meanLength: number;
+}
+
+export interface KeywordIntelligenceResult {
+  totalTitlesAnalyzed: number;
+  totalTokens: number;
+  uniqueTokens: number;
+  unigrams: KeywordEntry[];
+  bigrams: NgramEntry[];
+  trigrams: NgramEntry[];
+  wordLengthDistribution: WordLengthBucket[];
+  patterns: TitlePatternStat[];
+  activeStopWords: string[];
+}
+
+// --- Readability & Transparent Title Scoring ---
+export interface ReadabilityAnalysis {
+  score: number;
+  band: 'Very Easy' | 'Clear & Scannable' | 'Moderate' | 'Dense';
+  avgSyllablesPerWord: number;
+  totalSyllables: number;
+  lexicalDiversity: number;
+  uppercaseRatio: number;
+  punctuationCount: number;
+  hasNumbers: boolean;
+  hasQuestion: boolean;
+  hasBrackets: boolean;
+}
+
+export interface TitleScoringWeights {
+  lengthSuitability: number;
+  readability: number;
+  keywordRelevance: number;
+  structuralDiversity: number;
+  referenceSimilarity: number;
+}
+
+export interface TitleScoreCriterion {
+  id: keyof TitleScoringWeights;
+  label: string;
+  rawScore: number | null;
+  weightPct: number;
+  weightedPoints: number;
+  explanation: string;
+  active: boolean;
+}
+
+export interface TitleScoreBreakdown {
+  overallScore: number;
+  recommendedRange: { min: number; max: number; median: number } | null;
+  criteria: TitleScoreCriterion[];
+  matchedKeywords: string[];
+  suggestions: string[];
+  hasOutcomeReference: boolean;
+}
+
+// --- Trend Analysis ---
+export interface TrendPeriodBucket {
+  periodKey: string;
+  label: string;
+  count: number;
+  meanLength: number;
+  medianLength: number;
+  movingAverageMean: number | null;
+  questionPct: number;
+  numberPct: number;
+}
+
+export interface TrendAnalysisResult {
+  hasDates: boolean;
+  granularity: 'day' | 'month';
+  datedCount: number;
+  totalCount: number;
+  buckets: TrendPeriodBucket[];
+  earlierPeriod: { label: string; count: number; mean: number; median: number } | null;
+  recentPeriod: { label: string; count: number; mean: number; median: number } | null;
+  meanShift: number | null;
+  medianShift: number | null;
+  patternShifts: string[];
+}
+
+// --- AI Data Analyst ---
+export interface AnalystResponsePayload {
+  answer: string;
+  factualEvidence: string[];
+  suggestions: string[];
+  caveats: string[];
+}
+
+export interface AnalystMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  payload?: AnalystResponsePayload;
+  error?: string;
+  createdAt: string;
 }

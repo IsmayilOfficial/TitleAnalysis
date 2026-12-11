@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
+  Command,
   Menu,
   Monitor,
   Moon,
@@ -24,14 +25,18 @@ interface TopBarProps {
   onGlobalSearchChange: (q: string) => void;
   onOpenMobileMenu: () => void;
   onTriggerCsvUpload: () => void;
+  onOpenCommandPalette: () => void;
 }
 
 const PAGE_TITLES: Record<PageId, string> = {
   overview: 'Overview',
   analytics: 'Analytics',
+  comparison: 'Dataset Comparison',
+  keywords: 'Keyword Intelligence',
   'title-studio': 'Title Studio',
+  'ai-analyst': 'AI Data Analyst',
   'dataset-explorer': 'Dataset Explorer',
-  reports: 'Reports',
+  reports: 'Report Center',
   settings: 'Settings',
 };
 
@@ -48,6 +53,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onGlobalSearchChange,
   onOpenMobileMenu,
   onTriggerCsvUpload,
+  onOpenCommandPalette,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -115,11 +121,22 @@ export const TopBar: React.FC<TopBarProps> = ({
       </div>
 
       {/* Right Controls */}
-      <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
-        <form
-          onSubmit={handleSearchSubmit}
-          className="hidden xl:flex items-center relative"
+      <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+        <button
+          type="button"
+          onClick={onOpenCommandPalette}
+          aria-label="Open command palette"
+          title="Command Palette (Ctrl/Cmd + K)"
+          className="hidden sm:inline-flex items-center gap-2 px-2.5 py-1.5 text-xs text-slate-500 dark:text-slate-400 bg-slate-50/90 dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800 rounded-lg hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer min-h-[36px]"
         >
+          <Command className="w-3.5 h-3.5" />
+          <span className="hidden lg:inline">Quick Jump</span>
+          <kbd className="text-[10px] font-mono px-1 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
+            ⌘K
+          </kbd>
+        </button>
+
+        <form onSubmit={handleSearchSubmit} className="hidden xl:flex items-center relative">
           <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 pointer-events-none" />
           <input
             type="search"
@@ -127,7 +144,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             onChange={(e) => onGlobalSearchChange(e.target.value)}
             placeholder="Search titles..."
             aria-label="Search titles in active dataset"
-            className="w-48 focus:w-64 transition-[width] duration-200 pl-8 pr-3 py-1.5 text-xs bg-slate-50/90 dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800 rounded-lg text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
+            className="w-44 focus:w-56 transition-[width] duration-200 pl-8 pr-3 py-1.5 text-xs bg-slate-50/90 dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800 rounded-lg text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
           />
         </form>
 
@@ -139,7 +156,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             id="topbar-dataset-select"
             value={activeDatasetId}
             onChange={(e) => onSelectDataset(e.target.value)}
-            className="max-w-[220px] truncate px-3 py-1.5 text-xs font-medium bg-slate-50/90 dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800 rounded-lg text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 cursor-pointer"
+            className="max-w-[210px] truncate px-3 py-1.5 text-xs font-medium bg-slate-50/90 dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800 rounded-lg text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 cursor-pointer"
           >
             {datasets.map((ds) => (
               <option key={ds.id} value={ds.id}>
@@ -195,7 +212,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   Local Research Workspace
                 </p>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Client-side analytics &amp; storage
+                  IndexedDB &amp; local analytics
                 </p>
               </div>
 
@@ -209,7 +226,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   }}
                   className="w-full text-left px-3 py-1.5 text-xs text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/70 cursor-pointer"
                 >
-                  Export &amp; Reports
+                  Export &amp; Report Center
                 </button>
                 <button
                   type="button"

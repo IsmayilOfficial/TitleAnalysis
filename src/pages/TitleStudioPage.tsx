@@ -4,18 +4,30 @@ import {
   BookmarkPlus,
   Check,
   Copy,
+  Download,
+  FolderPlus,
+  Gauge,
   History,
   Info,
+  Layers,
   Plus,
+  RotateCcw,
+  Sliders,
   Trash2,
 } from 'lucide-react';
 import {
   DatasetEntry,
   FullStats,
+  SavedTitleCollection,
   TitleHistoryEntry,
+  TitleScoringWeights,
   TitleVariation,
 } from '../types/analysis';
 import { analyzeSingleTitle } from '../lib/titleAnalysis';
+import { analyzeKeywordIntelligence } from '../lib/keywordIntelligence';
+import { analyzeReadability, scoreTitleWithConfig } from '../lib/titleScoring';
+import { exportScoredVariationsCsv } from '../lib/exportUtils';
+import { DEFAULT_SCORING_WEIGHTS } from '../lib/storage';
 import { HistogramChart } from '../components/charts/HistogramChart';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 
@@ -30,6 +42,14 @@ interface TitleStudioPageProps {
   history: TitleHistoryEntry[];
   onSaveToHistory: (title: string) => void;
   onClearHistory: () => void;
+  collections: SavedTitleCollection[];
+  onCreateCollection: (name: string, description: string, initialTitles?: string[]) => void;
+  onAddTitleToCollection: (collectionId: string, title: string) => void;
+  onRemoveCollection: (collectionId: string) => void;
+  scoringWeights: TitleScoringWeights;
+  onUpdateScoringWeights: (weights: TitleScoringWeights) => void;
+  customStopWords: string[];
+  disabledDefaultStopWords: string[];
   onNotify: (title: string, description?: string) => void;
 }
 
@@ -44,23 +64,70 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
   history,
   onSaveToHistory,
   onClearHistory,
+  collections,
+  onCreateCollection,
+  onAddTitleToCollection,
+  onRemoveCollection,
+  scoringWeights,
+  onUpdateScoringWeights,
+  customStopWords,
+  disabledDefaultStopWords,
   onNotify,
 }) => {
-  const [sortOrder, setSortOrder] = useState<'added' | 'asc' | 'desc' | 'pct'>(
+  const [sortOrder, setSortOrder] = useState<'added' | 'asc' | 'desc' | 'pct' | 'score'>(
     'added',
   );
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const [showScoringConfig, setShowScoringConfig] = useState(false);
+  const [selectedCollectionId, setSelectedCollectionId] = useState<string>(
+    collections[0]?.id ?? '',
+  );
+  const [newCollectionName, setNewCollectionName] = useState('');
 
   const analysis = useMemo(
     () => analyzeSingleTitle(draftTitle, stats),
     [draftTitle, stats],
   );
 
+  const keywordIntel = useMemo(
+    () =>
+      dataset.records.length > 0
+        ? analyzeKeywordIntelligence(
+            dataset.records,
+            customStopWords,
+            disabledDefaultStopWords,
+          )
+        : null,
+    [dataset.records, customStopWords, disabledDefaultStopWords],
+  );
+
+  const readability = useMemo(() => analyzeReadability(draftTitle), [draftTitle]);
+
+  const draftScore = useMemo(
+    () =>
+      scoreTitleWithConfig(
+        draftTitle,
+        stats,
+        keywordIntel,
+        dataset.records,
+        scoringWeights,
+      ),
+    [draftTitle, stats, keywordIntel, dataset.records, scoringWeights],
+  );
+
   const analyzedVariations = useMemo(() => {
     const mapped = variations.map((v) => ({
       variation: v,
       result: analyzeSingleTitle(v.title, stats),
+      readability: analyzeReadability(v.title),
+      score: scoreTitleWithConfig(
+        v.title,
+        stats,
+        keywordIntel,
+        dataset.records,
+        scoringWeights,
+      ),
     }));
 
     if (sortOrder === 'asc') {
@@ -71,12 +138,14 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
     }
     if (sortOrder === 'pct') {
       return [...mapped].sort(
-        (a, b) =>
-          (b.result.percentileRank ?? 0) - (a.result.percentileRank ?? 0),
+        (a, b) => (b.result.percentileRank ?? 0) - (a.result.percentileRank ?? 0),
       );
     }
+    if (sortOrder === 'score') {
+      return [...mapped].sort((a, b) => b.score.overallScore - a.score.overallScore);
+    }
     return mapped;
-  }, [variations, stats, sortOrder]);
+  }, [variations, stats, keywordIntel, dataset.records, scoringWeights, sortOrder]);
 
   const handleCopy = async (text: string, key: string) => {
     try {
@@ -103,6 +172,21 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
     onNotify('Saved to title history');
   };
 
+  const handleCreateCollectionSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = newCollectionName.trim();
+    if (!name) return;
+    const starter = draftTitle.trim() ? [draftTitle.trim()] : [];
+    onCreateCollection(name, `Saved title collection (${starter.length} starter items)`, starter);
+    setNewCollectionName('');
+    onNotify('Created collection', name);
+  };
+
+  const activeCollection = useMemo(
+    () => collections.find((c) => c.id === selectedCollectionId) ?? collections[0] ?? null,
+    [collections, selectedCollectionId],
+  );
+
   const gaugePercent = useMemo(() => {
     if (!stats || analysis.charCount === 0) return 0;
     if (stats.max === stats.min) return 50;
@@ -117,11 +201,11 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-slate-100 dark:border-slate-800/80">
           <div>
             <h1 className="text-xl font-bold text-slate-900 dark:text-slate-50">
-              Title Studio
+              Advanced Title Studio
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Measure structure, character density, and percentile placement
-              against <span className="font-medium">{dataset.name}</span>.
+              Measure structure, readability, keyword overlap, and transparent scoring against{' '}
+              <span className="font-medium">{dataset.name}</span>.
             </p>
           </div>
 
@@ -135,6 +219,20 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
               <BookmarkPlus className="w-3.5 h-3.5" />
               Save to History
             </button>
+            {activeCollection && (
+              <button
+                type="button"
+                disabled={!draftTitle.trim()}
+                onClick={() => {
+                  onAddTitleToCollection(activeCollection.id, draftTitle.trim());
+                  onNotify('Saved to collection', activeCollection.name);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Layers className="w-3.5 h-3.5" />
+                Save to Collection
+              </button>
+            )}
             <button
               type="button"
               disabled={!draftTitle.trim()}
@@ -186,78 +284,93 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
             value={draftTitle}
             onChange={(e) => onDraftTitleChange(e.target.value)}
             placeholder="Type or paste a YouTube title to analyze..."
-            className="w-full px-4 py-3 text-base bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:bg-white dark:focus:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
+            className="w-full px-4 py-3 text-base font-medium bg-slate-50 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-50 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
           />
         </div>
 
-        {/* Live Metrics Grid */}
-        <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-4 pt-5 border-t border-slate-100 dark:border-slate-800/80">
-          <div>
-            <div className="text-xs text-slate-500 dark:text-slate-400">
+        {/* Live Metrics Strip */}
+        <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800">
+            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
               Characters
             </div>
-            <div className="text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-50 mt-0.5">
+            <div className="mt-1 text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-slate-50">
               {analysis.charCount}
             </div>
           </div>
-          <div>
-            <div className="text-xs text-slate-500 dark:text-slate-400">
+
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800">
+            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
               No Spaces
             </div>
-            <div className="text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-50 mt-0.5">
+            <div className="mt-1 text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-slate-50">
               {analysis.charCountNoSpaces}
             </div>
           </div>
-          <div>
-            <div className="text-xs text-slate-500 dark:text-slate-400">
+
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800">
+            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
               Words
             </div>
-            <div className="text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-50 mt-0.5">
+            <div className="mt-1 text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-slate-50">
               {analysis.wordCount}
             </div>
           </div>
-          <div>
-            <div className="text-xs text-slate-500 dark:text-slate-400">
+
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800">
+            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
               Avg Word Len
             </div>
-            <div className="text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-50 mt-0.5">
+            <div className="mt-1 text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-slate-50">
               {analysis.avgWordLength.toFixed(1)}
             </div>
           </div>
-          <div>
-            <div className="text-xs text-slate-500 dark:text-slate-400">
-              Longest Word
+
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800">
+            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              Readability
             </div>
-            <div
-              className="text-sm font-mono font-semibold text-slate-900 dark:text-slate-50 mt-1.5 truncate"
-              title={analysis.longestWord}
-            >
-              {analysis.longestWord ? `${analysis.longestWord} (${analysis.longestWordLength})` : '—'}
+            <div className="mt-1 text-lg font-bold font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+              {analysis.charCount > 0 ? `${readability.score}/100` : '—'}
             </div>
           </div>
-          <div>
-            <div className="text-xs text-slate-500 dark:text-slate-400">
+
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800">
+            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
               Percentile
             </div>
-            <div className="text-xl font-bold font-mono tabular-nums text-indigo-600 dark:text-indigo-400 mt-0.5">
+            <div className="mt-1 text-lg font-bold font-mono tabular-nums text-indigo-600 dark:text-indigo-400">
               {analysis.percentileRank !== null
                 ? `${analysis.percentileRank.toFixed(1)}%`
                 : '—'}
             </div>
           </div>
-          <div>
-            <div className="text-xs text-slate-500 dark:text-slate-400">
-              Z-Score
+
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800">
+            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              Title Score
             </div>
-            <div className="text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-50 mt-0.5">
-              {analysis.zScore !== null
-                ? `${analysis.zScore >= 0 ? '+' : ''}${analysis.zScore.toFixed(2)}`
+            <div className="mt-1 text-lg font-bold font-mono tabular-nums text-violet-600 dark:text-violet-400">
+              {analysis.charCount > 0 ? `${draftScore.overallScore}/100` : '—'}
+            </div>
+          </div>
+
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800">
+            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              Longest Word
+            </div>
+            <div
+              className="mt-1 text-xs font-semibold font-mono text-slate-900 dark:text-slate-50 truncate"
+              title={analysis.longestWord}
+            >
+              {analysis.longestWord
+                ? `${analysis.longestWord} (${analysis.longestWordLength})`
                 : '—'}
             </div>
           </div>
         </div>
 
-        {/* Visual Length Gauge */}
+        {/* Visual Length Gauge & Data-Backed Target */}
         {stats && (
           <div className="mt-6 pt-5 border-t border-slate-100 dark:border-slate-800/80">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
@@ -266,7 +379,11 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
                   {analysis.positionLabel}
                 </p>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  {analysis.positionDescription}
+                  {analysis.positionDescription} Data-derived IQR target band:{' '}
+                  <span className="font-mono font-medium text-slate-700 dark:text-slate-200">
+                    {Math.round(stats.q1)}–{Math.round(stats.q3)} chars
+                  </span>{' '}
+                  (median {stats.median.toFixed(0)}).
                 </p>
               </div>
               {analysis.deltaFromMean !== null && (
@@ -286,7 +403,6 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
                 <div className="h-full bg-gradient-to-r from-violet-500/30 to-rose-500/25 dark:from-violet-500/35 dark:to-rose-500/30 w-[25%]" />
               </div>
 
-              {/* Quartile ticks */}
               {[
                 { label: `Min ${stats.min}`, val: stats.min },
                 { label: `P25 ${stats.q1.toFixed(0)}`, val: stats.q1 },
@@ -309,7 +425,6 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
                 );
               })}
 
-              {/* Active marker */}
               {analysis.charCount > 0 && (
                 <div
                   style={{ left: `${gaugePercent}%` }}
@@ -323,14 +438,208 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
             <p className="mt-3 flex items-start gap-2 text-xs text-slate-500 dark:text-slate-400">
               <Info className="w-3.5 h-3.5 mt-0.5 shrink-0 text-slate-400" />
               <span>
-                Percentile placement measures character length relative to the
-                selected dataset only; title length alone does not predict CTR,
-                views, or YouTube search ranking.
+                Scores and percentile placement reflect alignment with the selected dataset&apos;s
+                structure and readability metrics; title length does not predict CTR, views, or
+                YouTube ranking.
               </span>
             </p>
           </div>
         )}
       </section>
+
+      {/* Transparent Title Intelligence Scoring + Readability */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+        {/* Transparent Scoring Engine */}
+        <section className="xl:col-span-7 surface-card rounded-xl p-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800/80">
+            <div className="flex items-center gap-2">
+              <Gauge className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+              <div>
+                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                  Transparent Title Intelligence Score
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Configurable rule-based scorecard derived directly from your dataset.
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowScoringConfig((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer self-start sm:self-auto"
+            >
+              <Sliders className="w-3.5 h-3.5" />
+              Configure Weights
+            </button>
+          </div>
+
+          {showScoringConfig && (
+            <div className="mt-4 p-4 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  Scoring Criterion Weights (auto-normalized across active criteria)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onUpdateScoringWeights(DEFAULT_SCORING_WEIGHTS)}
+                  className="inline-flex items-center gap-1 text-xs text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  Reset
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                {(
+                  [
+                    { key: 'lengthSuitability', label: 'Length Suitability' },
+                    { key: 'readability', label: 'Readability & Clarity' },
+                    { key: 'keywordRelevance', label: 'Keyword Alignment' },
+                    { key: 'structuralDiversity', label: 'Structural Diversity' },
+                    {
+                      key: 'referenceSimilarity',
+                      label: 'Outcome Similarity (CSV views)',
+                    },
+                  ] as const
+                ).map((item) => (
+                  <label key={item.key} className="block">
+                    <div className="flex justify-between mb-1">
+                      <span className="text-slate-600 dark:text-slate-300">{item.label}</span>
+                      <span className="font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                        {scoringWeights[item.key]}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={60}
+                      value={scoringWeights[item.key]}
+                      onChange={(e) =>
+                        onUpdateScoringWeights({
+                          ...scoringWeights,
+                          [item.key]: Number(e.target.value),
+                        })
+                      }
+                      className="w-full accent-indigo-600 dark:accent-indigo-400 cursor-pointer"
+                    />
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {draftScore.criteria.length > 0 ? (
+            <div className="mt-4 space-y-3.5">
+              {draftScore.criteria.map((c) => (
+                <div key={c.id} className="text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium text-slate-800 dark:text-slate-200">
+                      {c.label}{' '}
+                      <span className="font-mono text-[11px] text-slate-400">
+                        ({c.active ? `${c.weightPct.toFixed(0)}% weight` : 'Inactive'})
+                      </span>
+                    </span>
+                    <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
+                      {c.active && c.rawScore !== null ? `${c.rawScore}/100` : 'N/A'}
+                    </span>
+                  </div>
+                  <div className="mt-1 h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                    <div
+                      className={`h-full rounded-full ${
+                        c.active
+                          ? 'bg-gradient-to-r from-indigo-600 to-violet-500'
+                          : 'bg-slate-300 dark:bg-slate-700'
+                      }`}
+                      style={{ width: `${c.active && c.rawScore !== null ? c.rawScore : 0}%` }}
+                    />
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                    {c.explanation}
+                  </p>
+                </div>
+              ))}
+
+              <div className="pt-3 border-t border-slate-100 dark:border-slate-800/80 space-y-1.5">
+                <p className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                  Data-Backed Observations
+                </p>
+                {draftScore.suggestions.map((s, idx) => (
+                  <p key={idx} className="text-xs text-slate-600 dark:text-slate-400">
+                    • {s}
+                  </p>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <p className="py-8 text-center text-xs text-slate-500">
+              Enter a title draft above to inspect rule-by-rule scoring.
+            </p>
+          )}
+        </section>
+
+        {/* Readability & Keyword Match Panel */}
+        <section className="xl:col-span-5 surface-card rounded-xl p-6 space-y-5">
+          <div className="pb-3 border-b border-slate-100 dark:border-slate-800/80">
+            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+              Readability &amp; Keyword Profile
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Structural clarity, lexical diversity, and recurring keyword alignment.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 text-xs">
+            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800">
+              <div className="text-slate-500 dark:text-slate-400">Readability Band</div>
+              <div className="font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                {analysis.charCount > 0 ? readability.band : '—'}
+              </div>
+            </div>
+            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800">
+              <div className="text-slate-500 dark:text-slate-400">Avg Syllables / Word</div>
+              <div className="font-mono font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                {readability.avgSyllablesPerWord.toFixed(2)}
+              </div>
+            </div>
+            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800">
+              <div className="text-slate-500 dark:text-slate-400">Lexical Diversity</div>
+              <div className="font-mono font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                {(readability.lexicalDiversity * 100).toFixed(0)}%
+              </div>
+            </div>
+            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800">
+              <div className="text-slate-500 dark:text-slate-400">Uppercase Share</div>
+              <div className="font-mono font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                {(readability.uppercaseRatio * 100).toFixed(1)}%
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <p className="text-xs font-medium text-slate-700 dark:text-slate-300 mb-2">
+              Matched Dataset Keywords
+            </p>
+            {draftScore.matchedKeywords.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5">
+                {draftScore.matchedKeywords.map((kw) => (
+                  <span
+                    key={kw}
+                    className="px-2.5 py-1 text-[11px] font-mono rounded-md bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800"
+                  >
+                    {kw}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {dataset.records.length === 0
+                  ? 'Keyword matching activates when using a dataset with text titles (e.g. Curated Sample or imported CSV).'
+                  : 'No overlap with the top 35 recurring keywords in the active dataset.'}
+              </p>
+            )}
+          </div>
+        </section>
+      </div>
 
       {/* Distribution Context Plot */}
       <HistogramChart
@@ -345,7 +654,7 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
         compactControls={true}
       />
 
-      {/* Multiple Title Comparison + History */}
+      {/* Multiple Title Comparison + Collections + History */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* Comparison Table */}
         <section className="xl:col-span-8 surface-card rounded-xl p-6">
@@ -355,28 +664,50 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
                 Side-by-Side Title Variations
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Compare candidate titles across length, word count, and
-                percentile rank.
+                Compare candidate titles across length, readability, score, and percentile rank.
               </p>
             </div>
 
-            <div className="flex items-center gap-2">
-              <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" />
-              <select
-                value={sortOrder}
-                onChange={(e) =>
-                  setSortOrder(
-                    e.target.value as 'added' | 'asc' | 'desc' | 'pct',
-                  )
-                }
-                aria-label="Sort title variations"
-                className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-200 cursor-pointer"
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1.5">
+                <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" />
+                <select
+                  value={sortOrder}
+                  onChange={(e) =>
+                    setSortOrder(
+                      e.target.value as 'added' | 'asc' | 'desc' | 'pct' | 'score',
+                    )
+                  }
+                  aria-label="Sort title variations"
+                  className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-200 cursor-pointer"
+                >
+                  <option value="added">Order added</option>
+                  <option value="score">Highest score</option>
+                  <option value="pct">Highest percentile</option>
+                  <option value="asc">Shortest first</option>
+                  <option value="desc">Longest first</option>
+                </select>
+              </div>
+
+              <button
+                type="button"
+                disabled={analyzedVariations.length === 0}
+                onClick={() => {
+                  exportScoredVariationsCsv(
+                    dataset,
+                    analyzedVariations.map((x) => ({
+                      analysis: x.result,
+                      readability: x.readability,
+                      score: x.score,
+                    })),
+                  );
+                  onNotify('Exported Scored Variations CSV');
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
               >
-                <option value="added">Order added</option>
-                <option value="asc">Shortest first</option>
-                <option value="desc">Longest first</option>
-                <option value="pct">Highest percentile</option>
-              </select>
+                <Download className="w-3.5 h-3.5" />
+                CSV
+              </button>
             </div>
           </div>
 
@@ -394,16 +725,16 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
                 <thead>
                   <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
                     <th className="py-2 text-left font-medium">Title</th>
-                    <th className="py-2 text-right font-medium w-16">Chars</th>
-                    <th className="py-2 text-right font-medium w-16">Words</th>
-                    <th className="py-2 text-right font-medium w-24">
-                      Percentile
-                    </th>
-                    <th className="py-2 text-right font-medium w-24">Actions</th>
+                    <th className="py-2 text-right font-medium w-14">Chars</th>
+                    <th className="py-2 text-right font-medium w-14">Words</th>
+                    <th className="py-2 text-right font-medium w-20">Read.</th>
+                    <th className="py-2 text-right font-medium w-20">Score</th>
+                    <th className="py-2 text-right font-medium w-20">Pct.</th>
+                    <th className="py-2 text-right font-medium w-20">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                  {analyzedVariations.map(({ variation, result }) => (
+                  {analyzedVariations.map(({ variation, result, readability: vr, score }) => (
                     <tr
                       key={variation.id}
                       className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
@@ -423,6 +754,12 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
                       <td className="py-2.5 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
                         {result.wordCount}
                       </td>
+                      <td className="py-2.5 text-right font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+                        {vr.score}
+                      </td>
+                      <td className="py-2.5 text-right font-mono tabular-nums font-semibold text-violet-600 dark:text-violet-400">
+                        {score.overallScore}
+                      </td>
                       <td className="py-2.5 text-right font-mono tabular-nums text-indigo-600 dark:text-indigo-400">
                         {result.percentileRank !== null
                           ? `${result.percentileRank.toFixed(1)}%`
@@ -432,9 +769,7 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
                         <div className="inline-flex items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() =>
-                              handleCopy(variation.title, variation.id)
-                            }
+                            onClick={() => handleCopy(variation.title, variation.id)}
                             aria-label="Copy title"
                             className="p-1 text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer"
                           >
@@ -462,68 +797,153 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
           )}
         </section>
 
-        {/* Recent History */}
-        <section className="xl:col-span-4 surface-card rounded-xl p-6">
-          <div className="flex items-center justify-between gap-2 pb-4 border-b border-slate-100 dark:border-slate-800/80">
-            <div className="flex items-center gap-2">
-              <History className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                Recent History
-              </h2>
+        {/* Right Stack: Saved Title Collections + Recent History */}
+        <div className="xl:col-span-4 space-y-6">
+          {/* Saved Title Collections */}
+          <section className="surface-card rounded-xl p-6">
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800/80">
+              <div className="flex items-center gap-2">
+                <Layers className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                  Saved Collections
+                </h2>
+              </div>
+              <span className="text-xs font-mono text-slate-400">{collections.length}</span>
             </div>
-            {history.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setConfirmClearOpen(true)}
-                className="text-xs font-medium text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
-              >
-                Clear
-              </button>
-            )}
-          </div>
 
-          {history.length === 0 ? (
-            <p className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">
-              Saved title checks appear here and persist locally in your
-              browser.
-            </p>
-          ) : (
-            <ul className="mt-3 divide-y divide-slate-100 dark:divide-slate-800/70 max-h-80 overflow-y-auto">
-              {history.map((item) => (
-                <li key={item.id} className="py-2.5">
-                  <button
-                    type="button"
-                    onClick={() => onDraftTitleChange(item.title)}
-                    className="w-full text-left group cursor-pointer"
+            <form onSubmit={handleCreateCollectionSubmit} className="mt-3 flex gap-2">
+              <input
+                type="text"
+                value={newCollectionName}
+                onChange={(e) => setNewCollectionName(e.target.value)}
+                placeholder="New collection name..."
+                className="flex-1 px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+              />
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg cursor-pointer"
+              >
+                <FolderPlus className="w-3.5 h-3.5" />
+                Add
+              </button>
+            </form>
+
+            {collections.length > 0 && (
+              <div className="mt-3 space-y-3">
+                <div className="flex items-center gap-2">
+                  <select
+                    value={activeCollection?.id ?? ''}
+                    onChange={(e) => setSelectedCollectionId(e.target.value)}
+                    aria-label="Select title collection"
+                    className="flex-1 px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
                   >
-                    <p className="text-xs font-medium text-slate-800 dark:text-slate-200 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 truncate">
-                      {item.title}
-                    </p>
-                    <div className="mt-1 flex items-center gap-2 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                      <span>{item.charCount} chars</span>
-                      <span aria-hidden="true">·</span>
-                      <span>
-                        {item.percentileRank !== null
-                          ? `P${item.percentileRank.toFixed(0)}`
-                          : '—'}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span className="truncate font-sans">
-                        {item.datasetName}
-                      </span>
-                    </div>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+                    {collections.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} ({c.titles.length})
+                      </option>
+                    ))}
+                  </select>
+                  {activeCollection && collections.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => onRemoveCollection(activeCollection.id)}
+                      aria-label="Delete collection"
+                      className="p-1.5 text-slate-400 hover:text-rose-500 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                {activeCollection && (
+                  <ul className="divide-y divide-slate-100 dark:divide-slate-800/70 max-h-44 overflow-y-auto">
+                    {activeCollection.titles.map((title, idx) => (
+                      <li key={idx} className="py-2 flex items-center justify-between gap-2 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => onDraftTitleChange(title)}
+                          className="text-left text-slate-700 dark:text-slate-200 hover:text-indigo-600 dark:hover:text-indigo-400 truncate cursor-pointer"
+                        >
+                          {title}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onAddVariation(title);
+                            onNotify('Added from collection to comparison');
+                          }}
+                          className="text-[11px] font-medium text-indigo-600 dark:text-indigo-400 shrink-0 hover:underline cursor-pointer"
+                        >
+                          Compare
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </section>
+
+          {/* Recent History */}
+          <section className="surface-card rounded-xl p-6">
+            <div className="flex items-center justify-between gap-2 pb-4 border-b border-slate-100 dark:border-slate-800/80">
+              <div className="flex items-center gap-2">
+                <History className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                  Recent History
+                </h2>
+              </div>
+              {history.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearOpen(true)}
+                  className="text-xs font-medium text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+
+            {history.length === 0 ? (
+              <p className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                Saved title checks appear here and persist locally in your browser.
+              </p>
+            ) : (
+              <ul className="mt-3 divide-y divide-slate-100 dark:divide-slate-800/70 max-h-60 overflow-y-auto">
+                {history.map((item) => (
+                  <li key={item.id} className="py-2.5">
+                    <button
+                      type="button"
+                      onClick={() => onDraftTitleChange(item.title)}
+                      className="w-full text-left group cursor-pointer"
+                    >
+                      <p className="text-xs font-medium text-slate-800 dark:text-slate-200 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 truncate">
+                        {item.title}
+                      </p>
+                      <div className="mt-1 flex items-center gap-2 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                        <span>{item.charCount} chars</span>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          {item.percentileRank !== null
+                            ? `P${item.percentileRank.toFixed(0)}`
+                            : '—'}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span className="truncate font-sans">{item.datasetName}</span>
+                      </div>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
       </div>
 
       <ConfirmDialog
         open={confirmClearOpen}
         title="Clear title analysis history?"
-        description="This will remove all locally saved title checks from your browser history. Side-by-side variations and datasets will remain intact."
+        description="This will remove all locally saved title checks from your browser history. Side-by-side variations, collections, and datasets will remain intact."
         confirmLabel="Clear History"
         destructive
         onConfirm={() => {

@@ -3,7 +3,9 @@ import {
   AppSettings,
   DatasetEntry,
   PageId,
+  SavedTitleCollection,
   TitleHistoryEntry,
+  TitleScoringWeights,
   TitleVariation,
   ToastMessage,
 } from './types/analysis';
@@ -20,23 +22,53 @@ import {
 import {
   DEFAULT_SETTINGS,
   loadCustomDatasets,
+  loadCustomStopWords,
+  loadDisabledDefaultStopWords,
+  loadScoringWeights,
   loadSettings,
+  loadTitleCollections,
   loadTitleHistory,
   loadVariations,
   saveCustomDatasets,
+  saveCustomStopWords,
+  saveDisabledDefaultStopWords,
+  saveScoringWeights,
   saveSettings,
+  saveTitleCollections,
   saveTitleHistory,
   saveVariations,
 } from './lib/storage';
+import {
+  clearAllDatasetsFromIdb,
+  loadCustomDatasetsFromIdb,
+  removeDatasetFromIdb,
+  saveDatasetToIdb,
+} from './lib/indexedDbStorage';
 import { Sidebar } from './components/layout/Sidebar';
 import { TopBar } from './components/layout/TopBar';
 import { ToastContainer } from './components/ui/ToastContainer';
+import { CommandPalette } from './components/ui/CommandPalette';
 import { OverviewPage } from './pages/OverviewPage';
 import { AnalyticsPage } from './pages/AnalyticsPage';
+import { ComparisonPage } from './pages/ComparisonPage';
+import { KeywordsPage } from './pages/KeywordsPage';
 import { TitleStudioPage } from './pages/TitleStudioPage';
+import { AiAnalystPage } from './pages/AiAnalystPage';
 import { DatasetExplorerPage } from './pages/DatasetExplorerPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { SettingsPage } from './pages/SettingsPage';
+
+const SHORTCUT_PAGES: PageId[] = [
+  'overview',
+  'analytics',
+  'comparison',
+  'keywords',
+  'title-studio',
+  'ai-analyst',
+  'dataset-explorer',
+  'reports',
+  'settings',
+];
 
 export function App() {
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
@@ -67,6 +99,7 @@ export function App() {
   const [activePage, setActivePage] = useState<PageId>('overview');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
 
   // Chart & stats interactive controls
@@ -81,7 +114,7 @@ export function App() {
     () => loadSettings().defaultShowMarkers,
   );
 
-  // Title Studio state
+  // Title Studio, Scoring, Collections & Keyword Stop Words
   const [draftTitle, setDraftTitle] = useState<string>(
     'How I Analyzed 40,739 YouTube Video Titles in Python',
   );
@@ -90,6 +123,18 @@ export function App() {
   );
   const [history, setHistory] = useState<TitleHistoryEntry[]>(() =>
     loadTitleHistory(),
+  );
+  const [collections, setCollections] = useState<SavedTitleCollection[]>(() =>
+    loadTitleCollections(),
+  );
+  const [scoringWeights, setScoringWeights] = useState<TitleScoringWeights>(() =>
+    loadScoringWeights(),
+  );
+  const [customStopWords, setCustomStopWords] = useState<string[]>(() =>
+    loadCustomStopWords(),
+  );
+  const [disabledDefaultStopWords, setDisabledDefaultStopWords] = useState<string[]>(
+    () => loadDisabledDefaultStopWords(),
   );
 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -108,6 +153,57 @@ export function App() {
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  // Hydrate large custom datasets from IndexedDB on mount
+  useEffect(() => {
+    let active = true;
+    loadCustomDatasetsFromIdb().then((idbItems) => {
+      if (!active || !idbItems || idbItems.length === 0) return;
+      setCustomDatasets((prev) => {
+        const mergedMap = new Map<string, DatasetEntry>();
+        for (const item of idbItems) mergedMap.set(item.id, item);
+        for (const item of prev) {
+          if (!mergedMap.has(item.id)) mergedMap.set(item.id, item);
+        }
+        return Array.from(mergedMap.values());
+      });
+      const preferred = loadSettings().defaultDatasetId;
+      if (idbItems.some((d) => d.id === preferred)) {
+        setActiveDatasetId(preferred);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Global keyboard shortcuts (Cmd/Ctrl+K palette, Alt+1..9 page switch)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen((open) => !open);
+        return;
+      }
+
+      const tag = (e.target as HTMLElement | null)?.tagName ?? '';
+      const isEditing =
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        (e.target as HTMLElement | null)?.isContentEditable;
+
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !isEditing) {
+        const num = Number(e.key);
+        if (num >= 1 && num <= SHORTCUT_PAGES.length) {
+          e.preventDefault();
+          setActivePage(SHORTCUT_PAGES[num - 1]);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
   // Listen to OS color scheme changes when theme === 'system'
@@ -171,19 +267,26 @@ export function App() {
 
   const handleAddDataset = useCallback(
     (entry: DatasetEntry) => {
+      const withBackend: DatasetEntry = { ...entry, storageBackend: 'indexeddb' };
       setCustomDatasets((prev) => {
-        const next = [entry, ...prev];
-        const persisted = saveCustomDatasets(next);
-        if (!persisted) {
-          pushToast(
-            'info',
-            'Dataset loaded in session memory',
-            'File exceeded browser localStorage quota; it will remain active until you reload.',
-          );
-        }
+        const next = [withBackend, ...prev];
+        saveCustomDatasets(next);
         return next;
       });
-      setActiveDatasetId(entry.id);
+      setActiveDatasetId(withBackend.id);
+
+      saveDatasetToIdb(withBackend).then((savedIdb) => {
+        if (!savedIdb) {
+          const fallbackSaved = saveCustomDatasets([withBackend]);
+          if (!fallbackSaved) {
+            pushToast(
+              'info',
+              'Dataset loaded in session memory',
+              'Browser persistence unavailable; active until page reload.',
+            );
+          }
+        }
+      });
     },
     [pushToast],
   );
@@ -195,6 +298,7 @@ export function App() {
         saveCustomDatasets(next);
         return next;
       });
+      removeDatasetFromIdb(id);
       if (activeDatasetId === id) {
         setActiveDatasetId(builtInDatasets[0].id);
       }
@@ -206,6 +310,7 @@ export function App() {
   const handleClearCustomDatasets = useCallback(() => {
     setCustomDatasets([]);
     saveCustomDatasets([]);
+    clearAllDatasetsFromIdb();
     setActiveDatasetId(builtInDatasets[0].id);
     pushToast('info', 'All custom datasets removed');
   }, [builtInDatasets, pushToast]);
@@ -292,7 +397,6 @@ export function App() {
       const charCount = [...trimmed].length;
       const wordCount = trimmed.split(/\s+/).length;
 
-      // Consistent percentile rank using binary search helper
       const sorted = activeStats.sortedValues;
       let lo = 0;
       let hi = sorted.length;
@@ -315,10 +419,7 @@ export function App() {
       };
 
       setHistory((prev) => {
-        const next = [entry, ...prev.filter((h) => h.title !== trimmed)].slice(
-          0,
-          50,
-        );
+        const next = [entry, ...prev.filter((h) => h.title !== trimmed)].slice(0, 60);
         saveTitleHistory(next);
         return next;
       });
@@ -331,6 +432,96 @@ export function App() {
     saveTitleHistory([]);
     pushToast('info', 'Title analysis history cleared');
   }, [pushToast]);
+
+  // Saved Title Collections
+  const handleCreateCollection = useCallback(
+    (name: string, description: string, initialTitles: string[] = []) => {
+      const now = new Date().toISOString();
+      const entry: SavedTitleCollection = {
+        id: `col-${Date.now()}`,
+        name,
+        description,
+        titles: initialTitles,
+        createdAt: now,
+        updatedAt: now,
+      };
+      setCollections((prev) => {
+        const next = [entry, ...prev];
+        saveTitleCollections(next);
+        return next;
+      });
+    },
+    [],
+  );
+
+  const handleAddTitleToCollection = useCallback(
+    (collectionId: string, title: string) => {
+      setCollections((prev) => {
+        const next = prev.map((c) => {
+          if (c.id !== collectionId) return c;
+          if (c.titles.includes(title)) return c;
+          return {
+            ...c,
+            titles: [title, ...c.titles],
+            updatedAt: new Date().toISOString(),
+          };
+        });
+        saveTitleCollections(next);
+        return next;
+      });
+    },
+    [],
+  );
+
+  const handleRemoveCollection = useCallback((collectionId: string) => {
+    setCollections((prev) => {
+      const next = prev.filter((c) => c.id !== collectionId);
+      saveTitleCollections(next);
+      return next;
+    });
+  }, []);
+
+  const handleUpdateScoringWeights = useCallback((weights: TitleScoringWeights) => {
+    setScoringWeights(weights);
+    saveScoringWeights(weights);
+  }, []);
+
+  // Stop-word handlers
+  const handleAddCustomStopWord = useCallback((word: string) => {
+    const clean = word.trim().toLowerCase();
+    if (!clean) return;
+    setCustomStopWords((prev) => {
+      if (prev.includes(clean)) return prev;
+      const next = [clean, ...prev];
+      saveCustomStopWords(next);
+      return next;
+    });
+  }, []);
+
+  const handleRemoveCustomStopWord = useCallback((word: string) => {
+    setCustomStopWords((prev) => {
+      const next = prev.filter((w) => w !== word);
+      saveCustomStopWords(next);
+      return next;
+    });
+  }, []);
+
+  const handleToggleDefaultStopWord = useCallback((word: string) => {
+    setDisabledDefaultStopWords((prev) => {
+      const next = prev.includes(word)
+        ? prev.filter((w) => w !== word)
+        : [...prev, word];
+      saveDisabledDefaultStopWords(next);
+      return next;
+    });
+  }, []);
+
+  const handleResetStopWords = useCallback(() => {
+    setCustomStopWords([]);
+    setDisabledDefaultStopWords([]);
+    saveCustomStopWords([]);
+    saveDisabledDefaultStopWords([]);
+  }, []);
 
   return (
     <div className="min-h-screen flex bg-[#f7f8fb] dark:bg-[#060913] text-slate-900 dark:text-slate-100">
@@ -371,6 +562,7 @@ export function App() {
           onGlobalSearchChange={setGlobalSearch}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           onTriggerCsvUpload={() => quickCsvInputRef.current?.click()}
+          onOpenCommandPalette={() => setCommandPaletteOpen(true)}
         />
 
         <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 max-w-[1440px] w-full mx-auto">
@@ -405,6 +597,33 @@ export function App() {
               onToggleKde={() => setShowKde((v) => !v)}
               showMarkers={showMarkers}
               onToggleMarkers={() => setShowMarkers((v) => !v)}
+              onNotify={pushToast}
+            />
+          )}
+
+          {activePage === 'comparison' && (
+            <ComparisonPage
+              datasets={datasets}
+              activeDatasetId={activeDataset.id}
+              percentiles={percentiles}
+              onNotify={pushToast}
+            />
+          )}
+
+          {activePage === 'keywords' && (
+            <KeywordsPage
+              dataset={activeDataset}
+              datasets={datasets}
+              onSelectDataset={setActiveDatasetId}
+              customStopWords={customStopWords}
+              disabledDefaultStopWords={disabledDefaultStopWords}
+              onAddCustomStopWord={handleAddCustomStopWord}
+              onRemoveCustomStopWord={handleRemoveCustomStopWord}
+              onToggleDefaultStopWord={handleToggleDefaultStopWord}
+              onResetStopWords={handleResetStopWords}
+              onSendTitleToStudio={setDraftTitle}
+              onNavigate={setActivePage}
+              onNotify={pushToast}
             />
           )}
 
@@ -420,7 +639,24 @@ export function App() {
               history={history}
               onSaveToHistory={handleSaveToHistory}
               onClearHistory={handleClearHistory}
+              collections={collections}
+              onCreateCollection={handleCreateCollection}
+              onAddTitleToCollection={handleAddTitleToCollection}
+              onRemoveCollection={handleRemoveCollection}
+              scoringWeights={scoringWeights}
+              onUpdateScoringWeights={handleUpdateScoringWeights}
+              customStopWords={customStopWords}
+              disabledDefaultStopWords={disabledDefaultStopWords}
               onNotify={(title, desc) => pushToast('success', title, desc)}
+            />
+          )}
+
+          {activePage === 'ai-analyst' && (
+            <AiAnalystPage
+              dataset={activeDataset}
+              stats={activeStats}
+              customStopWords={customStopWords}
+              disabledDefaultStopWords={disabledDefaultStopWords}
             />
           )}
 
@@ -444,9 +680,13 @@ export function App() {
           {activePage === 'reports' && (
             <ReportsPage
               dataset={activeDataset}
+              datasets={datasets}
               stats={activeStats}
               binCount={binCount}
               variations={variations}
+              scoringWeights={scoringWeights}
+              customStopWords={customStopWords}
+              disabledDefaultStopWords={disabledDefaultStopWords}
               onNotify={(title, desc) => pushToast('success', title, desc)}
             />
           )}
@@ -465,6 +705,22 @@ export function App() {
           )}
         </main>
       </div>
+
+      <CommandPalette
+        open={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
+        datasets={datasets}
+        activeDatasetId={activeDataset.id}
+        resolvedTheme={resolvedTheme}
+        onNavigate={setActivePage}
+        onSelectDataset={setActiveDatasetId}
+        onToggleTheme={() =>
+          handleUpdateSettings({
+            theme: resolvedTheme === 'dark' ? 'light' : 'dark',
+          })
+        }
+        onTriggerCsvUpload={() => quickCsvInputRef.current?.click()}
+      />
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>

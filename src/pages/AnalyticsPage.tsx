@@ -1,10 +1,14 @@
 import React, { useMemo, useState } from 'react';
+import { Calendar, Download, Search, TrendingUp } from 'lucide-react';
 import { DatasetEntry, FullStats } from '../types/analysis';
 import { computeFullStats } from '../lib/titleAnalysis';
+import { analyzeTrends } from '../lib/trendAnalysis';
+import { exportOutliersCsv } from '../lib/exportUtils';
 import { HistogramChart } from '../components/charts/HistogramChart';
 import { BoxPlotChart } from '../components/charts/BoxPlotChart';
 import { EcdfChart } from '../components/charts/EcdfChart';
 import { ComparisonOverlayChart } from '../components/charts/ComparisonOverlayChart';
+import { TrendTimeSeriesChart } from '../components/charts/TrendTimeSeriesChart';
 import { DescribeTable } from '../components/DescribeTable';
 
 interface AnalyticsPageProps {
@@ -19,6 +23,7 @@ interface AnalyticsPageProps {
   onToggleKde: () => void;
   showMarkers: boolean;
   onToggleMarkers: () => void;
+  onNotify: (type: 'success' | 'error' | 'info', title: string, description?: string) => void;
 }
 
 export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
@@ -33,10 +38,13 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
   onToggleKde,
   showMarkers,
   onToggleMarkers,
+  onNotify,
 }) => {
   const [showPercentileLines, setShowPercentileLines] = useState(true);
   const [minFilter, setMinFilter] = useState<string>('');
   const [maxFilter, setMaxFilter] = useState<string>('');
+  const [outlierSideFilter, setOutlierSideFilter] = useState<'all' | 'low' | 'high'>('all');
+  const [outlierSearch, setOutlierSearch] = useState('');
   const [compareDatasetId, setCompareDatasetId] = useState<string>(() => {
     const other = datasets.find((d) => d.id !== dataset.id);
     return other ? other.id : dataset.id;
@@ -66,16 +74,31 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
     [compareDataset.lengths, percentiles],
   );
 
-  const outlierRecords = useMemo(() => {
+  const allOutlierRecords = useMemo(() => {
     if (!filteredStats || dataset.records.length === 0) return [];
     const { lowerFence, upperFence } = filteredStats.outliers;
-    return dataset.records
-      .filter((r) => r.length < lowerFence || r.length > upperFence)
-      .slice(0, 12);
-  }, [filteredStats, dataset.records]);
+    const minVal = minFilter.trim() === '' ? -Infinity : Number(minFilter);
+    const maxVal = maxFilter.trim() === '' ? Infinity : Number(maxFilter);
+    const q = outlierSearch.trim().toLowerCase();
 
-  const isFiltered =
-    minFilter.trim() !== '' || maxFilter.trim() !== '';
+    return dataset.records
+      .filter((r) => {
+        if (Number.isFinite(minVal) && r.length < minVal) return false;
+        if (Number.isFinite(maxVal) && r.length > maxVal) return false;
+        const isLow = r.length < lowerFence;
+        const isHigh = r.length > upperFence;
+        if (!isLow && !isHigh) return false;
+        if (outlierSideFilter === 'low' && !isLow) return false;
+        if (outlierSideFilter === 'high' && !isHigh) return false;
+        if (q && !r.title.toLowerCase().includes(q)) return false;
+        return true;
+      })
+      .sort((a, b) => b.length - a.length);
+  }, [filteredStats, dataset.records, minFilter, maxFilter, outlierSideFilter, outlierSearch]);
+
+  const trendAnalysis = useMemo(() => analyzeTrends(dataset.records), [dataset.records]);
+
+  const isFiltered = minFilter.trim() !== '' || maxFilter.trim() !== '';
 
   return (
     <div className="space-y-6">
@@ -87,8 +110,8 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
               Advanced Distribution Analytics
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Filter character ranges, inspect quartiles and Tukey outliers, and
-              compare datasets side by side.
+              Filter character ranges, inspect quartiles and Tukey outliers, analyze temporal
+              trends, and compare datasets.
             </p>
           </div>
 
@@ -167,9 +190,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
             showMarkers={showMarkers}
             onToggleMarkers={onToggleMarkers}
             showPercentileLines={showPercentileLines}
-            onTogglePercentileLines={() =>
-              setShowPercentileLines((v) => !v)
-            }
+            onTogglePercentileLines={() => setShowPercentileLines((v) => !v)}
             percentiles={filteredStats?.percentiles ?? []}
             title="Histogram & Density Overlay"
           />
@@ -178,9 +199,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
         <div className="xl:col-span-4">
           <DescribeTable
             stats={filteredStats}
-            isNotebookBaseline={
-              dataset.id === 'builtin-russia-baseline' && !isFiltered
-            }
+            isNotebookBaseline={dataset.id === 'builtin-russia-baseline' && !isFiltered}
             percentiles={percentiles}
             onPercentilesChange={onPercentilesChange}
           />
@@ -193,86 +212,253 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
         <EcdfChart stats={filteredStats} />
       </div>
 
-      {/* Outlier Detection Details */}
+      {/* Outlier Detection Details (Filterable + Exportable) */}
       {filteredStats && (
         <section className="surface-card rounded-xl p-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-slate-100 dark:border-slate-800/80">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800/80">
             <div>
               <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
                 Outlier Detection (Tukey 1.5×IQR Rule)
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Values below{' '}
-                <span className="font-mono tabular-nums">
+                Lower fence:{' '}
+                <span className="font-mono tabular-nums font-medium">
                   {filteredStats.outliers.lowerFence.toFixed(1)}
                 </span>{' '}
-                or above{' '}
-                <span className="font-mono tabular-nums">
+                · Upper fence:{' '}
+                <span className="font-mono tabular-nums font-medium">
                   {filteredStats.outliers.upperFence.toFixed(1)}
                 </span>{' '}
-                characters are flagged as statistical outliers.
+                · Lower: {filteredStats.outliers.lowerOutlierCount.toLocaleString()} · Upper:{' '}
+                {filteredStats.outliers.upperOutlierCount.toLocaleString()} (
+                {filteredStats.outliers.outlierPercentage.toFixed(2)}%)
               </p>
             </div>
-            <div className="flex items-center gap-4 text-xs font-mono tabular-nums text-slate-700 dark:text-slate-300">
-              <span>
-                Lower: {filteredStats.outliers.lowerOutlierCount.toLocaleString()}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>
-                Upper: {filteredStats.outliers.upperOutlierCount.toLocaleString()}
-              </span>
-            </div>
+
+            {dataset.records.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-slate-900 text-xs">
+                  {(['all', 'low', 'high'] as const).map((side) => (
+                    <button
+                      key={side}
+                      type="button"
+                      onClick={() => setOutlierSideFilter(side)}
+                      className={`px-2.5 py-1 rounded-md capitalize font-medium cursor-pointer ${
+                        outlierSideFilter === side
+                          ? 'bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      {side === 'all' ? 'All' : `${side} only`}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={allOutlierRecords.length === 0}
+                  onClick={() => {
+                    exportOutliersCsv(dataset, filteredStats, allOutlierRecords);
+                    onNotify('success', 'Exported Outlier Titles CSV');
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg disabled:opacity-40 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Export ({allOutlierRecords.length})
+                </button>
+              </div>
+            )}
           </div>
 
-          {outlierRecords.length > 0 ? (
-            <div className="mt-4 overflow-x-auto">
-              <table className="w-full text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
-                    <th className="py-2 text-left font-medium">Outlier Title</th>
-                    <th className="py-2 text-right font-medium w-24">Length</th>
-                    <th className="py-2 text-right font-medium w-24">Side</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                  {outlierRecords.map((rec) => (
-                    <tr key={rec.id}>
-                      <td className="py-2 text-slate-800 dark:text-slate-200 pr-4">
-                        {rec.title}
-                      </td>
-                      <td className="py-2 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                        {rec.length}
-                      </td>
-                      <td className="py-2 text-right font-mono text-rose-600 dark:text-rose-400">
-                        {rec.length < filteredStats.outliers.lowerFence
-                          ? 'Low'
-                          : 'High'}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+          {dataset.records.length > 0 ? (
+            <>
+              <div className="mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="relative max-w-sm flex-1">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="search"
+                    value={outlierSearch}
+                    onChange={(e) => setOutlierSearch(e.target.value)}
+                    placeholder="Filter outlier titles..."
+                    className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+                <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                  Showing {Math.min(allOutlierRecords.length, 30)} of{' '}
+                  {allOutlierRecords.length.toLocaleString()} matching outliers
+                </span>
+              </div>
+
+              {allOutlierRecords.length > 0 ? (
+                <div className="mt-3 overflow-x-auto max-h-80 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded-lg">
+                  <table className="w-full text-xs">
+                    <thead className="bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 sticky top-0">
+                      <tr className="text-slate-500 dark:text-slate-400">
+                        <th className="py-2 px-3 text-left font-medium">Outlier Title</th>
+                        <th className="py-2 px-3 text-right font-medium w-20">Length</th>
+                        <th className="py-2 px-3 text-right font-medium w-24">Deviation</th>
+                        <th className="py-2 px-3 text-right font-medium w-20">Side</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                      {allOutlierRecords.slice(0, 30).map((rec) => {
+                        const isLow = rec.length < filteredStats.outliers.lowerFence;
+                        const deviation = isLow
+                          ? filteredStats.outliers.lowerFence - rec.length
+                          : rec.length - filteredStats.outliers.upperFence;
+                        return (
+                          <tr key={rec.id}>
+                            <td className="py-2 px-3 text-slate-800 dark:text-slate-200 max-w-lg truncate">
+                              {rec.title}
+                            </td>
+                            <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                              {rec.length}
+                            </td>
+                            <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                              +{deviation.toFixed(1)}
+                            </td>
+                            <td
+                              className={`py-2 px-3 text-right font-mono font-medium ${
+                                isLow
+                                  ? 'text-amber-600 dark:text-amber-400'
+                                  : 'text-rose-600 dark:text-rose-400'
+                              }`}
+                            >
+                              {isLow ? 'Short' : 'Long'}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="mt-4 text-xs text-slate-500 dark:text-slate-400">
+                  No statistical outliers match the active filter criteria.
+                </p>
+              )}
+            </>
           ) : (
             <p className="mt-4 text-xs text-slate-500 dark:text-slate-400">
-              {dataset.records.length === 0
-                ? 'This baseline dataset stores length observations only; upload a CSV dataset to inspect individual outlier title strings.'
-                : 'No statistical outliers fall outside the 1.5×IQR fences in the current selection.'}
+              This baseline dataset stores numeric lengths only; upload a CSV dataset to inspect,
+              filter, and export individual outlier title strings.
             </p>
           )}
         </section>
       )}
 
-      {/* Side-by-Side Distribution Comparison */}
+      {/* Temporal Trend Analysis */}
+      <section className="space-y-4">
+        <div className="surface-card rounded-xl p-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800/80">
+            <div className="flex items-center gap-2">
+              <TrendingUp className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+              <div>
+                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                  Temporal Trend Analysis
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Analyzes title length over time, 3-period moving averages, and period shifts when
+                  dates are present.
+                </p>
+              </div>
+            </div>
+            {trendAnalysis.hasDates && (
+              <span className="text-xs font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+                {trendAnalysis.datedCount.toLocaleString()} dated records ·{' '}
+                {trendAnalysis.buckets.length} periods
+              </span>
+            )}
+          </div>
+
+          {!trendAnalysis.hasDates ? (
+            <div className="py-8 flex flex-col items-center text-center gap-2">
+              <Calendar className="w-6 h-6 text-slate-400" />
+              <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                No valid date column detected in “{dataset.name}”
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 max-w-lg">
+                Import a CSV with a date column (such as <code className="font-mono">publish_time</code>,{' '}
+                <code className="font-mono">trending_date</code>, or <code className="font-mono">date</code>)
+                in Dataset Explorer to unlock time-series trends and moving averages.
+              </p>
+            </div>
+          ) : (
+            <div className="mt-4 space-y-5">
+              {trendAnalysis.earlierPeriod && trendAnalysis.recentPeriod && (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50">
+                    <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      Earlier Half ({trendAnalysis.earlierPeriod.label})
+                    </div>
+                    <div className="mt-1 text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                      {trendAnalysis.earlierPeriod.mean.toFixed(1)} avg chars
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-500 mt-0.5">
+                      Median {trendAnalysis.earlierPeriod.median.toFixed(1)} ·{' '}
+                      {trendAnalysis.earlierPeriod.count.toLocaleString()} titles
+                    </div>
+                  </div>
+
+                  <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50">
+                    <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      Recent Half ({trendAnalysis.recentPeriod.label})
+                    </div>
+                    <div className="mt-1 text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                      {trendAnalysis.recentPeriod.mean.toFixed(1)} avg chars
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-500 mt-0.5">
+                      Median {trendAnalysis.recentPeriod.median.toFixed(1)} ·{' '}
+                      {trendAnalysis.recentPeriod.count.toLocaleString()} titles
+                    </div>
+                  </div>
+
+                  <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50">
+                    <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      Observed Period Shift
+                    </div>
+                    <div className="mt-1 text-lg font-bold font-mono tabular-nums text-indigo-600 dark:text-indigo-400">
+                      {(trendAnalysis.meanShift ?? 0) >= 0 ? '+' : ''}
+                      {(trendAnalysis.meanShift ?? 0).toFixed(1)} mean chars
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-500 mt-0.5">
+                      Median shift: {(trendAnalysis.medianShift ?? 0) >= 0 ? '+' : ''}
+                      {(trendAnalysis.medianShift ?? 0).toFixed(1)} chars
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <TrendTimeSeriesChart
+                buckets={trendAnalysis.buckets}
+                granularity={trendAnalysis.granularity}
+              />
+
+              {trendAnalysis.patternShifts.length > 0 && (
+                <ul className="space-y-1.5 text-xs text-slate-600 dark:text-slate-300">
+                  {trendAnalysis.patternShifts.map((note, idx) => (
+                    <li key={idx} className="flex items-start gap-2">
+                      <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 mt-1.5 shrink-0" />
+                      <span>{note}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Quick Side-by-Side Comparison */}
       <section className="space-y-4">
         <div className="surface-card rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              Dataset Distribution Comparison
+              Quick Dataset Density Comparison
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Compare <span className="font-medium">{dataset.name}</span> against
-              any other loaded dataset.
+              Compare <span className="font-medium">{dataset.name}</span> against any other loaded
+              dataset.
             </p>
           </div>
           <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
@@ -304,9 +490,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                 <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
                   <th className="py-2 text-left font-medium">Metric</th>
                   <th className="py-2 text-right font-medium">{dataset.name}</th>
-                  <th className="py-2 text-right font-medium">
-                    {compareDataset.name}
-                  </th>
+                  <th className="py-2 text-right font-medium">{compareDataset.name}</th>
                   <th className="py-2 text-right font-medium">Difference</th>
                 </tr>
               </thead>
@@ -337,9 +521,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                   </td>
                 </tr>
                 <tr>
-                  <td className="py-2 text-slate-600 dark:text-slate-400">
-                    Median (P50)
-                  </td>
+                  <td className="py-2 text-slate-600 dark:text-slate-400">Median (P50)</td>
                   <td className="py-2 text-right text-slate-900 dark:text-slate-100">
                     {filteredStats.median.toFixed(1)}
                   </td>
@@ -352,9 +534,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                   </td>
                 </tr>
                 <tr>
-                  <td className="py-2 text-slate-600 dark:text-slate-400">
-                    Std. Deviation
-                  </td>
+                  <td className="py-2 text-slate-600 dark:text-slate-400">Std. Deviation</td>
                   <td className="py-2 text-right text-slate-900 dark:text-slate-100">
                     {filteredStats.std.toFixed(2)}
                   </td>

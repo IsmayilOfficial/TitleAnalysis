@@ -3,18 +3,16 @@ import {
   AlertTriangle,
   CheckCircle2,
   Database,
+  Download,
   FileSpreadsheet,
+  GitCompare,
   PenTool,
   Plus,
   Search,
   Trash2,
   Upload,
 } from 'lucide-react';
-import {
-  DatasetEntry,
-  FullStats,
-  PageId,
-} from '../types/analysis';
+import { DatasetEntry, FullStats, PageId } from '../types/analysis';
 import {
   MAX_CSV_ROWS,
   ParsedCsvResult,
@@ -23,6 +21,7 @@ import {
   parseCsvText,
 } from '../lib/csvParser';
 import { getCodePointLength } from '../lib/titleAnalysis';
+import { exportDatasetRecordsCsv } from '../lib/exportUtils';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 
 interface StagedCsv {
@@ -32,6 +31,8 @@ interface StagedCsv {
   delimiter: string;
   parsed: ParsedCsvResult;
   columnIndex: number;
+  dateColumnIndex: number | null;
+  outcomeColumnIndex: number | null;
 }
 
 interface DatasetExplorerPageProps {
@@ -68,13 +69,10 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
   const [csvError, setCsvError] = useState<string | null>(null);
   const [manualName, setManualName] = useState('');
   const [manualLines, setManualLines] = useState('');
-  const [sortBy, setSortBy] = useState<'order' | 'length-asc' | 'length-desc'>(
-    'order',
-  );
+  const [datasetSearch, setDatasetSearch] = useState('');
+  const [sortBy, setSortBy] = useState<'order' | 'length-asc' | 'length-desc'>('order');
   const [pageSize, setPageSize] = useState(100);
-  const [datasetToDelete, setDatasetToDelete] = useState<DatasetEntry | null>(
-    null,
-  );
+  const [datasetToDelete, setDatasetToDelete] = useState<DatasetEntry | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const stageFile = async (file: File) => {
@@ -94,6 +92,8 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
         delimiter: parsed.delimiter,
         parsed,
         columnIndex: parsed.suggestedTitleColumnIndex,
+        dateColumnIndex: parsed.suggestedDateColumnIndex,
+        outcomeColumnIndex: parsed.suggestedOutcomeColumnIndex,
       });
     } catch {
       setCsvError('Unable to read the selected CSV file.');
@@ -119,6 +119,8 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
         stagedCsv.columnIndex,
         Math.max(0, parsed.headers.length - 1),
       ),
+      dateColumnIndex: parsed.suggestedDateColumnIndex,
+      outcomeColumnIndex: parsed.suggestedOutcomeColumnIndex,
     });
   };
 
@@ -128,6 +130,10 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
       stagedCsv.parsed,
       stagedCsv.columnIndex,
       stagedCsv.encoding,
+      {
+        dateColumnIndex: stagedCsv.dateColumnIndex,
+        outcomeColumnIndex: stagedCsv.outcomeColumnIndex,
+      },
     );
   }, [stagedCsv]);
 
@@ -219,12 +225,21 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
     onNotify('success', `Created "${name}"`, `${records.length} titles loaded.`);
   };
 
+  const filteredDatasets = useMemo(() => {
+    const q = datasetSearch.trim().toLowerCase();
+    if (!q) return datasets;
+    return datasets.filter(
+      (d) =>
+        d.name.toLowerCase().includes(q) ||
+        d.description.toLowerCase().includes(q) ||
+        d.provenance.toLowerCase().includes(q),
+    );
+  }, [datasets, datasetSearch]);
+
   const filteredRecords = useMemo(() => {
     const q = globalSearch.trim().toLowerCase();
     const base = q
-      ? activeDataset.records.filter((r) =>
-          r.title.toLowerCase().includes(q),
-        )
+      ? activeDataset.records.filter((r) => r.title.toLowerCase().includes(q))
       : activeDataset.records;
 
     if (sortBy === 'length-asc') {
@@ -252,7 +267,7 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
                 <span className="font-mono tabular-nums">
                   {MAX_CSV_ROWS.toLocaleString()}
                 </span>{' '}
-                rows with encoding, delimiter, and column validation.
+                rows with IndexedDB persistence, date mapping, and column validation.
               </p>
             </div>
           </div>
@@ -318,8 +333,7 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
             Quick Batch Paste
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Create an interactive dataset directly from pasted video titles
-            (one per line).
+            Create an interactive dataset directly from pasted video titles (one per line).
           </p>
 
           <form onSubmit={handleCreateManualDataset} className="mt-4 space-y-3">
@@ -379,8 +393,8 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
                   Configure Import: {stagedCsv.fileName}
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Verify encoding, delimiter, and column mapping before adding to
-                  workspace.
+                  Map your title column plus optional date and outcome columns for Trend Analysis
+                  and Scoring.
                 </p>
               </div>
             </div>
@@ -408,10 +422,9 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
             <div className="flex items-start gap-2.5 p-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-300">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>
-                File exceeded the browser processing limit of{' '}
-                {MAX_CSV_ROWS.toLocaleString()} rows. Detected{' '}
-                {stagedExtraction.quality.totalRowsDetected.toLocaleString()}{' '}
-                rows; importing the first {MAX_CSV_ROWS.toLocaleString()} rows.
+                File exceeded the browser processing limit of {MAX_CSV_ROWS.toLocaleString()} rows.
+                Detected {stagedExtraction.quality.totalRowsDetected.toLocaleString()} rows;
+                importing the first {MAX_CSV_ROWS.toLocaleString()} rows.
               </span>
             </div>
           )}
@@ -438,9 +451,7 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
               <span>Delimiter:</span>
               <select
                 value={stagedCsv.delimiter}
-                onChange={(e) =>
-                  updateStagedParsing(stagedCsv.encoding, e.target.value)
-                }
+                onChange={(e) => updateStagedParsing(stagedCsv.encoding, e.target.value)}
                 className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg font-mono text-slate-900 dark:text-slate-100"
               >
                 <option value=",">Comma (,)</option>
@@ -468,48 +479,89 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
                 ))}
               </select>
             </label>
+
+            <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
+              <span>Date Column (optional):</span>
+              <select
+                value={stagedCsv.dateColumnIndex ?? -1}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setStagedCsv({
+                    ...stagedCsv,
+                    dateColumnIndex: val >= 0 ? val : null,
+                  });
+                }}
+                className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg font-mono text-slate-900 dark:text-slate-100"
+              >
+                <option value={-1}>None</option>
+                {stagedCsv.parsed.headers.map((h, idx) => (
+                  <option key={`dt-${h}-${idx}`} value={idx}>
+                    {h}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
+              <span>Outcome Column (optional):</span>
+              <select
+                value={stagedCsv.outcomeColumnIndex ?? -1}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setStagedCsv({
+                    ...stagedCsv,
+                    outcomeColumnIndex: val >= 0 ? val : null,
+                  });
+                }}
+                className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg font-mono text-slate-900 dark:text-slate-100"
+              >
+                <option value={-1}>None</option>
+                {stagedCsv.parsed.headers.map((h, idx) => (
+                  <option key={`out-${h}-${idx}`} value={idx}>
+                    {h}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
 
           {/* Import Validation Feedback */}
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-2 text-xs">
+          <div className="grid grid-cols-2 sm:grid-cols-6 gap-3 pt-2 text-xs">
             <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-              <div className="text-slate-500 dark:text-slate-400">
-                Rows Detected
-              </div>
+              <div className="text-slate-500 dark:text-slate-400">Rows Detected</div>
               <div className="font-mono tabular-nums font-semibold text-sm text-slate-900 dark:text-slate-100 mt-0.5">
                 {stagedExtraction.quality.totalRowsDetected.toLocaleString()}
               </div>
             </div>
             <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-              <div className="text-slate-500 dark:text-slate-400">
-                Valid Titles
-              </div>
+              <div className="text-slate-500 dark:text-slate-400">Valid Titles</div>
               <div className="font-mono tabular-nums font-semibold text-sm text-emerald-600 dark:text-emerald-400 mt-0.5">
                 {stagedExtraction.quality.validCount.toLocaleString()}
               </div>
             </div>
             <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-              <div className="text-slate-500 dark:text-slate-400">
-                Invalid / Blank
-              </div>
+              <div className="text-slate-500 dark:text-slate-400">Invalid / Blank</div>
               <div className="font-mono tabular-nums font-semibold text-sm text-slate-900 dark:text-slate-100 mt-0.5">
                 {stagedExtraction.quality.invalidRows.toLocaleString()}
               </div>
             </div>
             <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-              <div className="text-slate-500 dark:text-slate-400">
-                Empty Rows
-              </div>
+              <div className="text-slate-500 dark:text-slate-400">Empty Rows</div>
               <div className="font-mono tabular-nums font-semibold text-sm text-slate-900 dark:text-slate-100 mt-0.5">
                 {stagedExtraction.quality.emptyRows.toLocaleString()}
               </div>
             </div>
             <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-              <div className="text-slate-500 dark:text-slate-400">
-                Duplicates
-              </div>
+              <div className="text-slate-500 dark:text-slate-400">Duplicates</div>
               <div className="font-mono tabular-nums font-semibold text-sm text-slate-900 dark:text-slate-100 mt-0.5">
                 {stagedExtraction.quality.duplicateCount.toLocaleString()}
+              </div>
+            </div>
+            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+              <div className="text-slate-500 dark:text-slate-400">Dated / Outcome</div>
+              <div className="font-mono tabular-nums font-semibold text-sm text-indigo-600 dark:text-indigo-400 mt-0.5">
+                {(stagedExtraction.quality.datedRowCount ?? 0).toLocaleString()} /{' '}
+                {(stagedExtraction.quality.outcomeRowCount ?? 0).toLocaleString()}
               </div>
             </div>
           </div>
@@ -525,11 +577,21 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
                       className={`py-2 px-3 text-left font-mono whitespace-nowrap ${
                         idx === stagedCsv.columnIndex
                           ? 'text-indigo-600 dark:text-indigo-400 font-semibold'
-                          : 'text-slate-500 dark:text-slate-400 font-medium'
+                          : idx === stagedCsv.dateColumnIndex
+                            ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
+                            : idx === stagedCsv.outcomeColumnIndex
+                              ? 'text-amber-600 dark:text-amber-400 font-semibold'
+                              : 'text-slate-500 dark:text-slate-400 font-medium'
                       }`}
                     >
                       {h}
-                      {idx === stagedCsv.columnIndex ? ' (selected)' : ''}
+                      {idx === stagedCsv.columnIndex
+                        ? ' (title)'
+                        : idx === stagedCsv.dateColumnIndex
+                          ? ' (date)'
+                          : idx === stagedCsv.outcomeColumnIndex
+                            ? ' (outcome)'
+                            : ''}
                     </th>
                   ))}
                 </tr>
@@ -557,19 +619,42 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
         </section>
       )}
 
-      {/* Dataset Library Switcher */}
+      {/* Dataset Library Switcher with Search & Metadata */}
       <section className="surface-card rounded-xl p-6">
-        <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800/80">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800/80">
           <div className="flex items-center gap-2">
             <Database className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
             <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
               Loaded Datasets ({datasets.length})
             </h2>
           </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={datasetSearch}
+                onChange={(e) => setDatasetSearch(e.target.value)}
+                placeholder="Search datasets..."
+                aria-label="Search saved datasets"
+                className="pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('comparison')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 rounded-lg hover:bg-indigo-50 dark:hover:bg-indigo-950/40 cursor-pointer"
+            >
+              <GitCompare className="w-3.5 h-3.5" />
+              Compare Datasets
+            </button>
+          </div>
         </div>
 
         <div className="mt-4 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {datasets.map((ds) => {
+          {filteredDatasets.map((ds) => {
             const isActive = ds.id === activeDataset.id;
             return (
               <div
@@ -603,23 +688,40 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 line-clamp-2">
                     {ds.description}
                   </p>
+                  <p className="text-[11px] font-mono text-slate-400 dark:text-slate-500 mt-2">
+                    {ds.provenance} · {ds.storageBackend ?? (ds.isBuiltIn ? 'builtin' : 'indexeddb')}
+                    {ds.quality.datedRowCount ? ` · ${ds.quality.datedRowCount} dated` : ''}
+                  </p>
                 </div>
 
                 <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
                   <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
                     {ds.lengths.length.toLocaleString()} rows
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => onSelectDataset(ds.id)}
-                    className={`font-medium cursor-pointer ${
-                      isActive
-                        ? 'text-indigo-600 dark:text-indigo-400'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                    }`}
-                  >
-                    {isActive ? 'Active' : 'Activate'}
-                  </button>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        exportDatasetRecordsCsv(ds);
+                        onNotify('success', `Exported ${ds.name} CSV`);
+                      }}
+                      className="text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Download className="w-3 h-3" />
+                      Export
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onSelectDataset(ds.id)}
+                      className={`font-medium cursor-pointer ${
+                        isActive
+                          ? 'text-indigo-600 dark:text-indigo-400'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                      }`}
+                    >
+                      {isActive ? 'Active' : 'Activate'}
+                    </button>
+                  </div>
                 </div>
               </div>
             );
@@ -635,9 +737,9 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
               Active Dataset Inspector: {activeDataset.name}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-mono tabular-nums">
-              Valid: {activeDataset.quality.validCount.toLocaleString()} ·
-              Duplicates: {activeDataset.quality.duplicateCount.toLocaleString()}{' '}
-              · Invalid: {activeDataset.quality.invalidRows.toLocaleString()}
+              Valid: {activeDataset.quality.validCount.toLocaleString()} · Duplicates:{' '}
+              {activeDataset.quality.duplicateCount.toLocaleString()} · Invalid:{' '}
+              {activeDataset.quality.invalidRows.toLocaleString()}
               {stats ? ` · Mean: ${stats.mean.toFixed(1)} chars` : ''}
             </p>
           </div>
@@ -645,10 +747,9 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
 
         {activeDataset.records.length === 0 ? (
           <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
-            This synthetic baseline stores 40,739 numeric character lengths
-            reconstructed from the notebook summary (original title strings
-            were not included in the repository). Select the Curated Sample or
-            import a CSV to inspect and search individual titles.
+            This synthetic baseline stores 40,739 numeric character lengths reconstructed from the
+            notebook summary (original title strings were not included in the repository). Select the
+            Curated Sample or import a CSV to inspect and search individual titles.
           </div>
         ) : (
           <div className="mt-4">
@@ -667,15 +768,13 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
 
               <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 dark:text-slate-400">
                 <span className="font-mono tabular-nums">
-                  Showing {Math.min(filteredRecords.length, pageSize).toLocaleString()}{' '}
-                  of {filteredRecords.length.toLocaleString()}
+                  Showing {Math.min(filteredRecords.length, pageSize).toLocaleString()} of{' '}
+                  {filteredRecords.length.toLocaleString()}
                 </span>
                 <select
                   value={sortBy}
                   onChange={(e) =>
-                    setSortBy(
-                      e.target.value as 'order' | 'length-asc' | 'length-desc',
-                    )
+                    setSortBy(e.target.value as 'order' | 'length-asc' | 'length-desc')
                   }
                   aria-label="Sort title records"
                   className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-200 cursor-pointer"
@@ -692,18 +791,10 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
                 <table className="w-full text-xs">
                   <thead className="bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 sticky top-0">
                     <tr className="text-slate-500 dark:text-slate-400">
-                      <th className="py-2.5 px-3 text-left font-medium w-14">
-                        #
-                      </th>
-                      <th className="py-2.5 px-3 text-left font-medium">
-                        Title
-                      </th>
-                      <th className="py-2.5 px-3 text-right font-medium w-24">
-                        Chars
-                      </th>
-                      <th className="py-2.5 px-3 text-right font-medium w-32">
-                        Action
-                      </th>
+                      <th className="py-2.5 px-3 text-left font-medium w-14">#</th>
+                      <th className="py-2.5 px-3 text-left font-medium">Title</th>
+                      <th className="py-2.5 px-3 text-right font-medium w-24">Chars</th>
+                      <th className="py-2.5 px-3 text-right font-medium w-32">Action</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">

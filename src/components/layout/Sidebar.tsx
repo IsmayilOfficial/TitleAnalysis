@@ -1,10 +1,13 @@
 import React from 'react';
 import {
   BarChart3,
+  Bot,
   ChevronLeft,
   ChevronRight,
   Database,
   FileSpreadsheet,
+  GitCompare,
+  Hash,
   LayoutDashboard,
   PenTool,
   Settings,
@@ -22,22 +25,32 @@ interface SidebarProps {
   datasetCount: number;
 }
 
-const PRIMARY_ITEMS: Array<{
+const ANALYTICS_ITEMS: Array<{
   id: PageId;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'analytics', label: 'Analytics', icon: BarChart3 },
-  { id: 'title-studio', label: 'Title Studio', icon: PenTool },
-  { id: 'dataset-explorer', label: 'Dataset Explorer', icon: Database },
+  { id: 'comparison', label: 'Comparison', icon: GitCompare },
+  { id: 'keywords', label: 'Keywords', icon: Hash },
 ];
 
-const SECONDARY_ITEMS: Array<{
+const STUDIO_ITEMS: Array<{
   id: PageId;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
+  { id: 'title-studio', label: 'Title Studio', icon: PenTool },
+  { id: 'ai-analyst', label: 'AI Analyst', icon: Bot },
+];
+
+const SYSTEM_ITEMS: Array<{
+  id: PageId;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { id: 'dataset-explorer', label: 'Dataset Explorer', icon: Database },
   { id: 'reports', label: 'Reports', icon: FileSpreadsheet },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
@@ -57,7 +70,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   const renderNavGroup = (
-    items: typeof PRIMARY_ITEMS,
+    items: typeof ANALYTICS_ITEMS,
     isCompact: boolean,
   ) =>
     items.map((item) => {
@@ -70,7 +83,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           onClick={() => handleSelect(item.id)}
           title={isCompact ? item.label : undefined}
           aria-current={isActive ? 'page' : undefined}
-          className={`group relative w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-[13px] font-medium transition-all duration-150 cursor-pointer min-h-[40px] ${
+          className={`group relative w-full flex items-center gap-3 px-3 py-2 rounded-lg text-[13px] font-medium transition-all duration-150 cursor-pointer min-h-[38px] ${
             isCompact ? 'justify-center px-2' : ''
           } ${
             isActive
@@ -156,25 +169,34 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {/* Navigation Links */}
         <nav
-          className="flex-1 px-3 py-5 space-y-6 overflow-y-auto"
+          className="flex-1 px-3 py-4 space-y-5 overflow-y-auto"
           aria-label="Primary navigation"
         >
           <div className="space-y-1">
             {!isCompact && (
-              <p className="px-3 pb-1.5 text-[11px] font-medium text-slate-400 dark:text-slate-500">
-                Workspace
+              <p className="px-3 pb-1 text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                Analytics
               </p>
             )}
-            {renderNavGroup(PRIMARY_ITEMS, isCompact)}
+            {renderNavGroup(ANALYTICS_ITEMS, isCompact)}
           </div>
 
-          <div className="space-y-1 pt-4 border-t border-slate-100 dark:border-slate-800/70">
+          <div className="space-y-1 pt-3 border-t border-slate-100 dark:border-slate-800/70">
             {!isCompact && (
-              <p className="px-3 pb-1.5 text-[11px] font-medium text-slate-400 dark:text-slate-500">
-                Outputs &amp; System
+              <p className="px-3 pb-1 text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                Studio &amp; AI
               </p>
             )}
-            {renderNavGroup(SECONDARY_ITEMS, isCompact)}
+            {renderNavGroup(STUDIO_ITEMS, isCompact)}
+          </div>
+
+          <div className="space-y-1 pt-3 border-t border-slate-100 dark:border-slate-800/70">
+            {!isCompact && (
+              <p className="px-3 pb-1 text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                Data &amp; Outputs
+              </p>
+            )}
+            {renderNavGroup(SYSTEM_ITEMS, isCompact)}
           </div>
         </nav>
 
