@@ -1,0 +1,479 @@
+import React, { useMemo } from 'react';
+import {
+  Activity,
+  ArrowDownToLine,
+  ArrowRight,
+  ArrowUpFromLine,
+  BarChart2,
+  Hash,
+  Minimize2,
+  Scale,
+  Upload,
+} from 'lucide-react';
+import { DatasetEntry, FullStats, PageId } from '../types/analysis';
+import { CORE_PERCENTILES, computeQuantileFromSorted } from '../lib/titleAnalysis';
+import { HistogramChart } from '../components/charts/HistogramChart';
+
+interface OverviewPageProps {
+  dataset: DatasetEntry;
+  datasets: DatasetEntry[];
+  baselineStats: FullStats | null;
+  stats: FullStats | null;
+  binCount: number;
+  onBinCountChange: (bins: number) => void;
+  showKde: boolean;
+  onToggleKde: () => void;
+  showMarkers: boolean;
+  onToggleMarkers: () => void;
+  onSelectDataset: (id: string) => void;
+  onTriggerCsvUpload: () => void;
+  onNavigate: (page: PageId) => void;
+}
+
+const PROVENANCE_LABELS: Record<DatasetEntry['provenance'], string> = {
+  'synthetic-baseline': 'Synthetic Baseline (Reconstructed from Notebook Summary)',
+  'curated-sample': 'Curated Sample (20 Reference Titles)',
+  'imported-csv': 'Real Imported Observations (CSV)',
+  'manual-text': 'Real Imported Observations (Manual Input)',
+};
+
+export const OverviewPage: React.FC<OverviewPageProps> = ({
+  dataset,
+  datasets,
+  baselineStats,
+  stats,
+  binCount,
+  onBinCountChange,
+  showKde,
+  onToggleKde,
+  showMarkers,
+  onToggleMarkers,
+  onSelectDataset,
+  onTriggerCsvUpload,
+  onNavigate,
+}) => {
+  const isBaseline = dataset.id === 'builtin-russia-baseline';
+  const showBaselineDelta = !isBaseline && baselineStats !== null && stats !== null;
+
+  const corePercentiles = useMemo(() => {
+    if (!stats) return [];
+    return CORE_PERCENTILES.map((p) => ({
+      p,
+      label: `P${Math.round(p * 100)}`,
+      value: computeQuantileFromSorted(stats.sortedValues, p),
+      explanation:
+        p === 0.1
+          ? '10% of titles are at or below this length'
+          : p === 0.25
+            ? 'First quartile (Q1) boundary'
+            : p === 0.5
+              ? 'Median midpoint of the dataset'
+              : p === 0.75
+                ? 'Third quartile (Q3) boundary'
+                : p === 0.9
+                  ? 'Top 10% longest title threshold'
+                  : 'Top 5% longest title threshold',
+    }));
+  }, [stats]);
+
+  const skewnessObservation = useMemo(() => {
+    if (!stats) return 'No data available to evaluate distribution shape.';
+    if (stats.skewness === null) {
+      return 'Skewness is undefined (requires at least 3 observations with non-zero variance).';
+    }
+    if (stats.skewness > 0.5) {
+      return `Right-skewed distribution (G1 = ${stats.skewness.toFixed(2)}): most titles cluster below the mean (${stats.mean.toFixed(1)}), with a longer tail of extended titles.`;
+    }
+    if (stats.skewness < -0.5) {
+      return `Left-skewed distribution (G1 = ${stats.skewness.toFixed(2)}): titles concentrate toward higher lengths with a tail of shorter titles.`;
+    }
+    return `Approximately symmetric distribution (G1 = ${stats.skewness.toFixed(2)}), with mean (${stats.mean.toFixed(1)}) close to median (${stats.median.toFixed(1)}).`;
+  }, [stats]);
+
+  const kpiCards = useMemo(() => {
+    if (!stats) return [];
+    return [
+      {
+        label: 'Total Titles',
+        value: stats.count.toLocaleString(),
+        subtext: `${dataset.quality.uniqueTitleCount > 0 ? `${dataset.quality.uniqueTitleCount.toLocaleString()} unique strings` : 'Synthetic length observations'}`,
+        icon: Hash,
+        delta: null as string | null,
+      },
+      {
+        label: 'Mean Title Length',
+        value: `${stats.mean.toFixed(2)}`,
+        unit: 'chars',
+        subtext: 'Arithmetic average length',
+        icon: Scale,
+        delta: showBaselineDelta
+          ? `${stats.mean - baselineStats!.mean >= 0 ? '+' : ''}${(stats.mean - baselineStats!.mean).toFixed(1)} vs baseline`
+          : null,
+      },
+      {
+        label: 'Median Title Length',
+        value: `${stats.median.toFixed(1)}`,
+        unit: 'chars',
+        subtext: '50th percentile midpoint',
+        icon: BarChart2,
+        delta: showBaselineDelta
+          ? `${stats.median - baselineStats!.median >= 0 ? '+' : ''}${(stats.median - baselineStats!.median).toFixed(1)} vs baseline`
+          : null,
+      },
+      {
+        label: 'Standard Deviation',
+        value: `${stats.std.toFixed(2)}`,
+        unit: 'chars',
+        subtext: 'Sample dispersion (ddof=1)',
+        icon: Activity,
+        delta: showBaselineDelta
+          ? `${stats.std - baselineStats!.std >= 0 ? '+' : ''}${(stats.std - baselineStats!.std).toFixed(1)} vs baseline`
+          : null,
+      },
+      {
+        label: 'Minimum Length',
+        value: `${stats.min}`,
+        unit: 'chars',
+        subtext: 'Shortest observed title',
+        icon: ArrowDownToLine,
+        delta: null,
+      },
+      {
+        label: 'Maximum Length',
+        value: `${stats.max}`,
+        unit: 'chars',
+        subtext: `Span range: ${stats.range} chars`,
+        icon: ArrowUpFromLine,
+        delta: null,
+      },
+    ];
+  }, [stats, dataset.quality.uniqueTitleCount, showBaselineDelta, baselineStats]);
+
+  return (
+    <div className="space-y-6">
+      {/* Top Welcome & Dataset Banner */}
+      <section className="bg-white dark:bg-[#11172A] border border-slate-200 dark:border-slate-800/90 rounded-xl p-6">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+          <div className="space-y-1.5 max-w-2xl">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+              <span className="font-medium text-indigo-600 dark:text-indigo-400">
+                {PROVENANCE_LABELS[dataset.provenance]}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono tabular-nums">
+                Updated {new Date(dataset.updatedAt).toLocaleDateString()}
+              </span>
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-50 text-balance">
+              {dataset.name}
+            </h1>
+            <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+              {dataset.description}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <select
+              value={dataset.id}
+              onChange={(e) => onSelectDataset(e.target.value)}
+              aria-label="Select dataset"
+              className="px-3 py-2 text-xs font-medium bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 cursor-pointer"
+            >
+              {datasets.map((ds) => (
+                <option key={ds.id} value={ds.id}>
+                  {ds.name} ({ds.lengths.length.toLocaleString()})
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={onTriggerCsvUpload}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-600 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              Import Dataset
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('title-studio')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <span>Open Title Studio</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* 6 KPI Cards */}
+      {stats ? (
+        <section
+          aria-label="Key statistical indicators"
+          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4"
+        >
+          {kpiCards.map((card) => {
+            const Icon = card.icon;
+            return (
+              <div
+                key={card.label}
+                className="bg-white dark:bg-[#11172A] border border-slate-200 dark:border-slate-800/90 rounded-xl p-4 hover:border-indigo-300 dark:hover:border-indigo-700/70 transition-colors"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    {card.label}
+                  </span>
+                  <Icon className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                </div>
+                <div className="mt-2 flex items-baseline gap-1.5">
+                  <span className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-50">
+                    {card.value}
+                  </span>
+                  {card.unit && (
+                    <span className="text-xs text-slate-500 dark:text-slate-400">
+                      {card.unit}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 truncate">
+                  {card.delta ?? card.subtext}
+                </p>
+              </div>
+            );
+          })}
+        </section>
+      ) : (
+        <div className="bg-white dark:bg-[#11172A] border border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center">
+          <p className="text-sm text-slate-600 dark:text-slate-400">
+            The selected dataset has no valid title records. Import a CSV or switch
+            datasets to compute KPIs.
+          </p>
+        </div>
+      )}
+
+      {/* Main Chart: Title Length Distribution + KDE */}
+      <HistogramChart
+        lengths={dataset.lengths}
+        mean={stats?.mean ?? 0}
+        median={stats?.median ?? 0}
+        binCount={binCount}
+        onBinCountChange={onBinCountChange}
+        showKde={showKde}
+        onToggleKde={onToggleKde}
+        showMarkers={showMarkers}
+        onToggleMarkers={onToggleMarkers}
+        percentiles={stats?.percentiles ?? []}
+        title="Title Length Distribution & Density"
+      />
+
+      {/* Percentile Insights + Statistical Summary */}
+      {stats && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {/* C. Percentile Insights */}
+          <section className="lg:col-span-7 bg-white dark:bg-[#11172A] border border-slate-200 dark:border-slate-800/90 rounded-xl p-6">
+            <div className="pb-4 border-b border-slate-100 dark:border-slate-800/80">
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                Percentile Insights
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Key length thresholds computed via linear interpolation across{' '}
+                {stats.count.toLocaleString()} sorted values.
+              </p>
+            </div>
+
+            <div className="mt-4 space-y-3.5">
+              {corePercentiles.map((item) => {
+                const widthPct =
+                  stats.max > stats.min
+                    ? Math.max(
+                        4,
+                        ((item.value - stats.min) / (stats.max - stats.min)) *
+                          100,
+                      )
+                    : 100;
+                return (
+                  <div key={item.label} className="space-y-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-mono font-semibold text-indigo-700 dark:text-indigo-300 w-9 shrink-0">
+                          {item.label}
+                        </span>
+                        <span className="text-slate-600 dark:text-slate-400 truncate">
+                          {item.explanation}
+                        </span>
+                      </div>
+                      <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 ml-3 shrink-0">
+                        {item.value.toFixed(1)} chars
+                      </span>
+                    </div>
+                    <div className="h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-indigo-600 dark:bg-indigo-500 rounded-full transition-all duration-300"
+                        style={{ width: `${widthPct}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* D. Statistical Summary */}
+          <section className="lg:col-span-5 bg-white dark:bg-[#11172A] border border-slate-200 dark:border-slate-800/90 rounded-xl p-6">
+            <div className="pb-4 border-b border-slate-100 dark:border-slate-800/80 flex items-center justify-between">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                  Statistical Summary
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Central tendency, spread, quartiles, and shape.
+                </p>
+              </div>
+              <Minimize2 className="w-4 h-4 text-slate-400" />
+            </div>
+
+            <dl className="mt-3 divide-y divide-slate-100 dark:divide-slate-800/70 text-xs">
+              <div className="py-2.5 flex items-center justify-between">
+                <dt className="text-slate-600 dark:text-slate-400">Mean</dt>
+                <dd className="font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100">
+                  {stats.mean.toFixed(4)} chars
+                </dd>
+              </div>
+              <div className="py-2.5 flex items-center justify-between">
+                <dt className="text-slate-600 dark:text-slate-400">Median (P50)</dt>
+                <dd className="font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100">
+                  {stats.median.toFixed(2)} chars
+                </dd>
+              </div>
+              <div className="py-2.5 flex items-center justify-between gap-4">
+                <dt className="text-slate-600 dark:text-slate-400">Mode</dt>
+                <dd className="font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100 text-right">
+                  {stats.modes.length === 0
+                    ? 'No repeated values'
+                    : stats.modes.length <= 3
+                      ? `${stats.modes.join(', ')} chars (${stats.modeFrequency}×)`
+                      : `${stats.modes.length} tied modes (${stats.modeFrequency}×)`}
+                </dd>
+              </div>
+              <div className="py-2.5 flex items-center justify-between">
+                <dt className="text-slate-600 dark:text-slate-400">
+                  Sample Variance (s²)
+                </dt>
+                <dd className="font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100">
+                  {stats.variance.toFixed(2)}
+                </dd>
+              </div>
+              <div className="py-2.5 flex items-center justify-between">
+                <dt className="text-slate-600 dark:text-slate-400">
+                  Std. Deviation (s)
+                </dt>
+                <dd className="font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100">
+                  {stats.std.toFixed(4)} chars
+                </dd>
+              </div>
+              <div className="py-2.5 flex items-center justify-between">
+                <dt className="text-slate-600 dark:text-slate-400">
+                  Quartiles (Q1 / Q3)
+                </dt>
+                <dd className="font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100">
+                  {stats.q1.toFixed(1)} / {stats.q3.toFixed(1)} chars
+                </dd>
+              </div>
+              <div className="py-2.5 flex items-center justify-between">
+                <dt className="text-slate-600 dark:text-slate-400">
+                  Interquartile Range (IQR)
+                </dt>
+                <dd className="font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100">
+                  {stats.iqr.toFixed(1)} chars
+                </dd>
+              </div>
+              <div className="py-2.5 flex items-center justify-between">
+                <dt className="text-slate-600 dark:text-slate-400">
+                  Skewness (Fisher-Pearson G1)
+                </dt>
+                <dd className="font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100">
+                  {stats.skewness !== null ? stats.skewness.toFixed(4) : 'N/A'}
+                </dd>
+              </div>
+            </dl>
+          </section>
+        </div>
+      )}
+
+      {/* E. Dataset Insights & Provenance */}
+      {stats && (
+        <section className="bg-white dark:bg-[#11172A] border border-slate-200 dark:border-slate-800/90 rounded-xl p-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-slate-100 dark:border-slate-800/80">
+            <div>
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                Dataset Insights &amp; Quality Audit
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                All observations are derived directly from the active dataset.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('analytics')}
+              className="text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:underline self-start sm:self-auto cursor-pointer"
+            >
+              Deep dive in Analytics →
+            </button>
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 md:grid-cols-3 gap-6 text-sm">
+            <div>
+              <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                Distribution Shape
+              </h3>
+              <p className="text-xs text-slate-600 dark:text-slate-400 mt-1.5 leading-relaxed">
+                {skewnessObservation}
+              </p>
+            </div>
+
+            <div>
+              <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                Outlier Summary (1.5×IQR)
+              </h3>
+              <p className="text-xs text-slate-600 dark:text-slate-400 mt-1.5 leading-relaxed">
+                Tukey fences lie at{' '}
+                <span className="font-mono tabular-nums text-slate-900 dark:text-slate-200">
+                  [{stats.outliers.lowerFence.toFixed(1)},{' '}
+                  {stats.outliers.upperFence.toFixed(1)}]
+                </span>
+                . Detected{' '}
+                <span className="font-mono tabular-nums text-slate-900 dark:text-slate-200">
+                  {stats.outliers.totalOutlierCount.toLocaleString()}
+                </span>{' '}
+                outlier observations (
+                {stats.outliers.outlierPercentage.toFixed(2)}% of total).
+              </p>
+            </div>
+
+            <div>
+              <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                Data Quality &amp; Provenance
+              </h3>
+              <p className="text-xs text-slate-600 dark:text-slate-400 mt-1.5 leading-relaxed">
+                Source: {PROVENANCE_LABELS[dataset.provenance]}. Validated{' '}
+                <span className="font-mono tabular-nums">
+                  {dataset.quality.validCount.toLocaleString()}
+                </span>{' '}
+                observations;{' '}
+                <span className="font-mono tabular-nums">
+                  {dataset.quality.invalidRows}
+                </span>{' '}
+                invalid/blank cells;{' '}
+                <span className="font-mono tabular-nums">
+                  {dataset.quality.duplicateCount.toLocaleString()}
+                </span>{' '}
+                duplicate title strings.
+              </p>
+            </div>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+};

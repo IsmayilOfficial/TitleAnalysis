@@ -1,328 +1,472 @@
-import { useMemo, useRef, useState } from 'react';
-import { Download, Upload } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AppSettings,
+  DatasetEntry,
+  PageId,
+  TitleHistoryEntry,
+  TitleVariation,
+  ToastMessage,
+} from './types/analysis';
 import {
   DEFAULT_PERCENTILES,
-  SAMPLE_YOUTUBE_TITLES,
-  TitleRecord,
-  buildNotebookBaselineLengths,
-  computeDescribeStats,
+  computeFullStats,
+  createBuiltInDatasets,
 } from './lib/titleAnalysis';
-import { decodeCsvBuffer, parseCsvText } from './lib/csvParser';
-import { HistogramChart } from './components/HistogramChart';
-import { DescribeTable } from './components/DescribeTable';
-import { TitleTesterPanel } from './components/TitleTesterPanel';
-import { DatasetMode, DatasetPanel } from './components/DatasetPanel';
-
-const BASELINE_LENGTHS = buildNotebookBaselineLengths();
+import {
+  decodeCsvBuffer,
+  extractTitlesFromParsedCsv,
+  parseCsvText,
+} from './lib/csvParser';
+import {
+  DEFAULT_SETTINGS,
+  loadCustomDatasets,
+  loadSettings,
+  loadTitleHistory,
+  loadVariations,
+  saveCustomDatasets,
+  saveSettings,
+  saveTitleHistory,
+  saveVariations,
+} from './lib/storage';
+import { Sidebar } from './components/layout/Sidebar';
+import { TopBar } from './components/layout/TopBar';
+import { ToastContainer } from './components/ui/ToastContainer';
+import { OverviewPage } from './pages/OverviewPage';
+import { AnalyticsPage } from './pages/AnalyticsPage';
+import { TitleStudioPage } from './pages/TitleStudioPage';
+import { DatasetExplorerPage } from './pages/DatasetExplorerPage';
+import { ReportsPage } from './pages/ReportsPage';
+import { SettingsPage } from './pages/SettingsPage';
 
 export function App() {
-  const [mode, setMode] = useState<DatasetMode>('baseline');
+  const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
+  const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() =>
+    typeof window !== 'undefined' && window.matchMedia
+      ? window.matchMedia('(prefers-color-scheme: dark)').matches
+      : false,
+  );
+
+  const [builtInDatasets] = useState<DatasetEntry[]>(() =>
+    createBuiltInDatasets(),
+  );
+  const [customDatasets, setCustomDatasets] = useState<DatasetEntry[]>(() =>
+    loadCustomDatasets(),
+  );
+
+  const datasets = useMemo(
+    () => [...builtInDatasets, ...customDatasets],
+    [builtInDatasets, customDatasets],
+  );
+
+  const [activeDatasetId, setActiveDatasetId] = useState<string>(() => {
+    const initial = loadSettings().defaultDatasetId;
+    const all = [...createBuiltInDatasets(), ...loadCustomDatasets()];
+    return all.some((d) => d.id === initial) ? initial : all[0].id;
+  });
+
+  const [activePage, setActivePage] = useState<PageId>('overview');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [globalSearch, setGlobalSearch] = useState('');
+
+  // Chart & stats interactive controls
   const [percentiles, setPercentiles] = useState<number[]>(DEFAULT_PERCENTILES);
-  const [binCount, setBinCount] = useState<number>(10);
-  const [showKde, setShowKde] = useState<boolean>(false);
-  const [showMarkers, setShowMarkers] = useState<boolean>(true);
-  const [draftTitle, setDraftTitle] = useState<string>('');
-
-  // Custom bulk-text state
-  const [customText, setCustomText] = useState<string>(
-    SAMPLE_YOUTUBE_TITLES.slice(0, 8).join('\n'),
+  const [binCount, setBinCount] = useState<number>(
+    () => loadSettings().defaultBinCount,
+  );
+  const [showKde, setShowKde] = useState<boolean>(
+    () => loadSettings().defaultShowKde,
+  );
+  const [showMarkers, setShowMarkers] = useState<boolean>(
+    () => loadSettings().defaultShowMarkers,
   );
 
-  // CSV upload state
-  const [csvBuffer, setCsvBuffer] = useState<ArrayBuffer | null>(null);
-  const [csvFileName, setCsvFileName] = useState<string | null>(null);
-  const [csvEncoding, setCsvEncoding] = useState<'utf-8' | 'iso-8859-1'>(
-    'iso-8859-1',
+  // Title Studio state
+  const [draftTitle, setDraftTitle] = useState<string>(
+    'How I Analyzed 40,739 YouTube Video Titles in Python',
   );
-  const [selectedColumnIndex, setSelectedColumnIndex] = useState<number>(0);
-  const [csvError, setCsvError] = useState<string | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [variations, setVariations] = useState<TitleVariation[]>(() =>
+    loadVariations(),
+  );
+  const [history, setHistory] = useState<TitleHistoryEntry[]>(() =>
+    loadTitleHistory(),
+  );
 
-  const parsedCsv = useMemo(() => {
-    if (!csvBuffer) return null;
-    try {
-      const text = decodeCsvBuffer(csvBuffer, csvEncoding);
-      return parseCsvText(text);
-    } catch {
-      return null;
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const quickCsvInputRef = useRef<HTMLInputElement | null>(null);
+
+  const pushToast = useCallback(
+    (type: ToastMessage['type'], title: string, description?: string) => {
+      const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      setToasts((prev) => [...prev.slice(-3), { id, type, title, description }]);
+      setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 4000);
+    },
+    [],
+  );
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  // Listen to OS color scheme changes when theme === 'system'
+  useEffect(() => {
+    if (!window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const handler = (e: MediaQueryListEvent) => setSystemPrefersDark(e.matches);
+    mq.addEventListener('change', handler);
+    return () => mq.removeEventListener('change', handler);
+  }, []);
+
+  const resolvedTheme: 'light' | 'dark' =
+    settings.theme === 'dark'
+      ? 'dark'
+      : settings.theme === 'light'
+        ? 'light'
+        : systemPrefersDark
+          ? 'dark'
+          : 'light';
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (resolvedTheme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
     }
-  }, [csvBuffer, csvEncoding]);
+  }, [resolvedTheme]);
 
-  const handleFileSelected = async (file: File) => {
+  const handleUpdateSettings = useCallback((patch: Partial<AppSettings>) => {
+    setSettings((prev) => {
+      const next = { ...prev, ...patch };
+      saveSettings(next);
+      return next;
+    });
+  }, []);
+
+  const handleResetSettings = useCallback(() => {
+    setSettings(DEFAULT_SETTINGS);
+    saveSettings(DEFAULT_SETTINGS);
+    setBinCount(DEFAULT_SETTINGS.defaultBinCount);
+    setShowKde(DEFAULT_SETTINGS.defaultShowKde);
+    setShowMarkers(DEFAULT_SETTINGS.defaultShowMarkers);
+    pushToast('info', 'Preferences reset to defaults');
+  }, [pushToast]);
+
+  const activeDataset = useMemo(
+    () => datasets.find((d) => d.id === activeDatasetId) ?? datasets[0],
+    [datasets, activeDatasetId],
+  );
+
+  const baselineStats = useMemo(
+    () => computeFullStats(builtInDatasets[0].lengths, percentiles),
+    [builtInDatasets, percentiles],
+  );
+
+  const activeStats = useMemo(
+    () => computeFullStats(activeDataset.lengths, percentiles),
+    [activeDataset.lengths, percentiles],
+  );
+
+  const handleAddDataset = useCallback(
+    (entry: DatasetEntry) => {
+      setCustomDatasets((prev) => {
+        const next = [entry, ...prev];
+        const persisted = saveCustomDatasets(next);
+        if (!persisted) {
+          pushToast(
+            'info',
+            'Dataset loaded in session memory',
+            'File exceeded browser localStorage quota; it will remain active until you reload.',
+          );
+        }
+        return next;
+      });
+      setActiveDatasetId(entry.id);
+    },
+    [pushToast],
+  );
+
+  const handleRemoveDataset = useCallback(
+    (id: string) => {
+      setCustomDatasets((prev) => {
+        const next = prev.filter((d) => d.id !== id);
+        saveCustomDatasets(next);
+        return next;
+      });
+      if (activeDatasetId === id) {
+        setActiveDatasetId(builtInDatasets[0].id);
+      }
+      pushToast('info', 'Dataset removed');
+    },
+    [activeDatasetId, builtInDatasets, pushToast],
+  );
+
+  const handleClearCustomDatasets = useCallback(() => {
+    setCustomDatasets([]);
+    saveCustomDatasets([]);
+    setActiveDatasetId(builtInDatasets[0].id);
+    pushToast('info', 'All custom datasets removed');
+  }, [builtInDatasets, pushToast]);
+
+  // Quick CSV upload triggered from TopBar or Overview CTA
+  const handleQuickCsvUpload = async (file: File) => {
     try {
-      setCsvError(null);
       const buffer = await file.arrayBuffer();
-      const text = decodeCsvBuffer(buffer, csvEncoding);
+      const text = decodeCsvBuffer(buffer, settings.defaultCsvEncoding);
       const parsed = parseCsvText(text);
       if (parsed.headers.length === 0 || parsed.rows.length === 0) {
-        setCsvError('The selected CSV file appears to be empty.');
+        pushToast('error', 'Empty CSV file', 'No readable rows were found.');
         return;
       }
-      setCsvBuffer(buffer);
-      setCsvFileName(file.name);
-      setSelectedColumnIndex(parsed.suggestedTitleColumnIndex);
-      setMode('csv');
+      const extracted = extractTitlesFromParsedCsv(
+        parsed,
+        parsed.suggestedTitleColumnIndex,
+        settings.defaultCsvEncoding,
+      );
+      if (extracted.records.length === 0) {
+        pushToast(
+          'error',
+          'No valid titles detected',
+          'Open Dataset Explorer to map a specific title column.',
+        );
+        setActivePage('dataset-explorer');
+        return;
+      }
+      const now = new Date().toISOString();
+      const entry: DatasetEntry = {
+        id: `csv-${Date.now()}`,
+        name: file.name,
+        description: `Imported CSV dataset (${extracted.records.length.toLocaleString()} valid titles from column "${extracted.quality.titleColumn}").`,
+        provenance: 'imported-csv',
+        isBuiltIn: false,
+        createdAt: now,
+        updatedAt: now,
+        lengths: extracted.lengths,
+        records: extracted.records,
+        quality: extracted.quality,
+        rawCsvPreview: {
+          headers: parsed.headers,
+          rows: parsed.rows.slice(0, 10),
+          selectedColumnIndex: parsed.suggestedTitleColumnIndex,
+        },
+      };
+      handleAddDataset(entry);
+      pushToast(
+        'success',
+        `Imported ${file.name}`,
+        `${entry.lengths.length.toLocaleString()} valid titles from "${extracted.quality.titleColumn}".`,
+      );
     } catch {
-      setCsvError('Could not read the selected CSV file.');
+      pushToast('error', 'Failed to import CSV file');
     }
   };
 
-  const activeRecords: TitleRecord[] = useMemo(() => {
-    if (mode === 'sample') {
-      return SAMPLE_YOUTUBE_TITLES.map((title, id) => ({
-        id,
-        title,
-        length: title.length,
-      }));
-    }
-    if (mode === 'custom') {
-      return customText
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter((line) => line.length > 0)
-        .map((title, id) => ({
-          id,
-          title,
-          length: title.length,
-        }));
-    }
-    if (mode === 'csv' && parsedCsv) {
-      return parsedCsv.rows
-        .map((row) => (row[selectedColumnIndex] ?? '').trim())
-        .filter((title) => title.length > 0)
-        .map((title, id) => ({
-          id,
-          title,
-          length: title.length,
-        }));
-    }
-    return [];
-  }, [mode, customText, parsedCsv, selectedColumnIndex]);
-
-  const activeLengths: number[] = useMemo(() => {
-    if (mode === 'baseline') {
-      return BASELINE_LENGTHS;
-    }
-    return activeRecords.map((r) => r.length);
-  }, [mode, activeRecords]);
-
-  const stats = useMemo(
-    () => computeDescribeStats(activeLengths, percentiles),
-    [activeLengths, percentiles],
-  );
-
-  const handleExportSummary = () => {
-    if (!stats) return;
-    const lines = [
-      'metric,value',
-      `count,${stats.count}`,
-      `mean,${stats.mean.toFixed(6)}`,
-      `std,${stats.std.toFixed(6)}`,
-      `min,${stats.min}`,
-      ...stats.percentiles.map((p) => `${p.label},${p.value.toFixed(6)}`),
-      `max,${stats.max}`,
-    ];
-    const blob = new Blob([lines.join('\n')], {
-      type: 'text/csv;charset=utf-8;',
+  // Title Studio actions
+  const handleAddVariation = useCallback((title: string) => {
+    setVariations((prev) => {
+      if (prev.some((v) => v.title === title)) return prev;
+      const next = [
+        { id: `var-${Date.now()}`, title, createdAt: new Date().toISOString() },
+        ...prev,
+      ];
+      saveVariations(next);
+      return next;
     });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'title_length_describe.csv';
-    a.click();
-    URL.revokeObjectURL(url);
-  };
+  }, []);
 
-  const medianEntry = stats?.percentiles.find(
-    (p) => Math.abs(p.percentile - 0.5) < 0.01,
+  const handleRemoveVariation = useCallback((id: string) => {
+    setVariations((prev) => {
+      const next = prev.filter((v) => v.id !== id);
+      saveVariations(next);
+      return next;
+    });
+  }, []);
+
+  const handleSaveToHistory = useCallback(
+    (title: string) => {
+      if (!activeStats) return;
+      const trimmed = title.trim();
+      if (!trimmed) return;
+      const charCount = [...trimmed].length;
+      const wordCount = trimmed.split(/\s+/).length;
+
+      // Consistent percentile rank using binary search helper
+      const sorted = activeStats.sortedValues;
+      let lo = 0;
+      let hi = sorted.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (sorted[mid] <= charCount) lo = mid + 1;
+        else hi = mid;
+      }
+      const percentileRank = sorted.length > 0 ? (lo / sorted.length) * 100 : null;
+
+      const entry: TitleHistoryEntry = {
+        id: `hist-${Date.now()}`,
+        title: trimmed,
+        charCount,
+        wordCount,
+        percentileRank,
+        datasetId: activeDataset.id,
+        datasetName: activeDataset.name,
+        analyzedAt: new Date().toISOString(),
+      };
+
+      setHistory((prev) => {
+        const next = [entry, ...prev.filter((h) => h.title !== trimmed)].slice(
+          0,
+          50,
+        );
+        saveTitleHistory(next);
+        return next;
+      });
+    },
+    [activeDataset, activeStats],
   );
-  const medianValue = medianEntry ? medianEntry.value : stats?.mean ?? 0;
+
+  const handleClearHistory = useCallback(() => {
+    setHistory([]);
+    saveTitleHistory([]);
+    pushToast('info', 'Title analysis history cleared');
+  }, [pushToast]);
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
-      {/* Top Bar Contract: 3 zones separated by gap-8 */}
-      <header className="bg-white border-b border-slate-200 sticky top-0 z-20">
-        <div className="max-w-7xl mx-auto px-6 py-3.5 flex items-center justify-between gap-8">
-          <a
-            href="#top"
-            className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
-          >
-            TitleAnalysis
-          </a>
+    <div className="min-h-screen flex bg-slate-50 dark:bg-[#070B14] text-slate-900 dark:text-slate-100">
+      <input
+        ref={quickCsvInputRef}
+        type="file"
+        accept=".csv,text/csv"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) handleQuickCsvUpload(f);
+          e.target.value = '';
+        }}
+        className="hidden"
+        aria-label="Quick import CSV file"
+      />
 
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
-            <a
-              href="#distribution"
-              className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
-            >
-              Distribution
-            </a>
-            <a
-              href="#statistics"
-              className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
-            >
-              Summary Stats
-            </a>
-            <a
-              href="#tester"
-              className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
-            >
-              Title Tester
-            </a>
-            <a
-              href="#dataset"
-              className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
-            >
-              Dataset
-            </a>
-          </nav>
+      <Sidebar
+        activePage={activePage}
+        onNavigate={setActivePage}
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
+        datasetCount={datasets.length}
+      />
 
-          <div className="flex items-center gap-3 shrink-0">
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-[#191970] hover:bg-[#141458] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              Upload CSV
-            </button>
-          </div>
-        </div>
-      </header>
+      <div className="flex-1 min-w-0 flex flex-col">
+        <TopBar
+          activePage={activePage}
+          onNavigate={setActivePage}
+          datasets={datasets}
+          activeDatasetId={activeDataset.id}
+          onSelectDataset={setActiveDatasetId}
+          theme={settings.theme}
+          resolvedTheme={resolvedTheme}
+          onThemeChange={(theme) => handleUpdateSettings({ theme })}
+          globalSearch={globalSearch}
+          onGlobalSearchChange={setGlobalSearch}
+          onOpenMobileMenu={() => setMobileMenuOpen(true)}
+          onTriggerCsvUpload={() => quickCsvInputRef.current?.click()}
+        />
 
-      <main id="top" className="flex-1 max-w-7xl w-full mx-auto px-6 py-8 space-y-6">
-        {/* Page Header + Dataset Context */}
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-          <div>
-            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-              <span>YouTube Title Length Analysis</span>
-              <span aria-hidden="true">·</span>
-              <span>
-                {mode === 'baseline'
-                  ? 'russia.csv baseline'
-                  : mode === 'sample'
-                    ? 'Sample YouTube titles'
-                    : mode === 'custom'
-                      ? 'Custom text input'
-                      : csvFileName ?? 'Uploaded CSV'}
-              </span>
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 mt-1 text-balance">
-              Character Length Distribution & Summary
-            </h1>
-          </div>
-
-          <button
-            type="button"
-            onClick={handleExportSummary}
-            disabled={!stats}
-            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 self-start md:self-auto cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" />
-            Export Stats CSV
-          </button>
-        </div>
-
-        {csvError && (
-          <div className="bg-red-50 border border-red-200 text-red-800 text-sm px-4 py-3 rounded-lg">
-            {csvError}
-          </div>
-        )}
-
-        {/* 4-Column KPI Strip */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 bg-white border border-slate-200 rounded-lg divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
-          <div className="p-5">
-            <div className="text-xs font-medium text-slate-500">
-              Videos Analyzed
-            </div>
-            <div className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1">
-              {stats ? stats.count.toLocaleString() : '0'}
-            </div>
-          </div>
-          <div className="p-5">
-            <div className="text-xs font-medium text-slate-500">Mean Length</div>
-            <div className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1">
-              {stats ? `${stats.mean.toFixed(2)} chars` : '—'}
-            </div>
-          </div>
-          <div className="p-5">
-            <div className="text-xs font-medium text-slate-500">
-              Median (50%)
-            </div>
-            <div className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1">
-              {stats ? `${medianValue.toFixed(1)} chars` : '—'}
-            </div>
-          </div>
-          <div className="p-5">
-            <div className="text-xs font-medium text-slate-500">
-              Std. Deviation
-            </div>
-            <div className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1">
-              {stats ? `${stats.std.toFixed(2)} chars` : '—'}
-            </div>
-          </div>
-        </div>
-
-        {/* Main Analysis Grid: Histogram (8 cols) + Describe Table (4 cols) */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          <div className="lg:col-span-8">
-            <HistogramChart
-              lengths={activeLengths}
-              mean={stats?.mean ?? 0}
-              median={medianValue}
+        <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 max-w-[1440px] w-full mx-auto">
+          {activePage === 'overview' && (
+            <OverviewPage
+              dataset={activeDataset}
+              datasets={datasets}
+              baselineStats={baselineStats}
+              stats={activeStats}
               binCount={binCount}
               onBinCountChange={setBinCount}
               showKde={showKde}
               onToggleKde={() => setShowKde((v) => !v)}
               showMarkers={showMarkers}
               onToggleMarkers={() => setShowMarkers((v) => !v)}
-              probeLength={draftTitle.length > 0 ? draftTitle.length : null}
+              onSelectDataset={setActiveDatasetId}
+              onTriggerCsvUpload={() => quickCsvInputRef.current?.click()}
+              onNavigate={setActivePage}
             />
-          </div>
+          )}
 
-          <div className="lg:col-span-4">
-            <DescribeTable
-              stats={stats}
-              isNotebookBaseline={mode === 'baseline'}
+          {activePage === 'analytics' && (
+            <AnalyticsPage
+              dataset={activeDataset}
+              datasets={datasets}
+              onSelectDataset={setActiveDatasetId}
               percentiles={percentiles}
               onPercentilesChange={setPercentiles}
+              binCount={binCount}
+              onBinCountChange={setBinCount}
+              showKde={showKde}
+              onToggleKde={() => setShowKde((v) => !v)}
+              showMarkers={showMarkers}
+              onToggleMarkers={() => setShowMarkers((v) => !v)}
             />
-          </div>
-        </div>
+          )}
 
-        {/* Live Title Tester */}
-        <TitleTesterPanel
-          draftTitle={draftTitle}
-          onDraftTitleChange={setDraftTitle}
-          lengths={activeLengths}
-          stats={stats}
-        />
+          {activePage === 'title-studio' && (
+            <TitleStudioPage
+              dataset={activeDataset}
+              stats={activeStats}
+              draftTitle={draftTitle}
+              onDraftTitleChange={setDraftTitle}
+              variations={variations}
+              onAddVariation={handleAddVariation}
+              onRemoveVariation={handleRemoveVariation}
+              history={history}
+              onSaveToHistory={handleSaveToHistory}
+              onClearHistory={handleClearHistory}
+              onNotify={(title, desc) => pushToast('success', title, desc)}
+            />
+          )}
 
-        {/* Dataset Source & Title Inspector */}
-        <DatasetPanel
-          mode={mode}
-          onModeChange={setMode}
-          csvHeaders={parsedCsv?.headers ?? []}
-          selectedColumnIndex={selectedColumnIndex}
-          onColumnChange={setSelectedColumnIndex}
-          csvFileName={csvFileName}
-          csvEncoding={csvEncoding}
-          onEncodingChange={setCsvEncoding}
-          onFileSelected={handleFileSelected}
-          customText={customText}
-          onCustomTextChange={setCustomText}
-          records={activeRecords}
-          onTestTitle={(title) => setDraftTitle(title)}
-          fileInputRef={fileInputRef}
-        />
-      </main>
+          {activePage === 'dataset-explorer' && (
+            <DatasetExplorerPage
+              datasets={datasets}
+              activeDataset={activeDataset}
+              stats={activeStats}
+              defaultEncoding={settings.defaultCsvEncoding}
+              globalSearch={globalSearch}
+              onGlobalSearchChange={setGlobalSearch}
+              onSelectDataset={setActiveDatasetId}
+              onAddDataset={handleAddDataset}
+              onRemoveDataset={handleRemoveDataset}
+              onSendTitleToStudio={setDraftTitle}
+              onNavigate={setActivePage}
+              onNotify={pushToast}
+            />
+          )}
 
-      <footer className="border-t border-slate-200 bg-white mt-12">
-        <div className="max-w-7xl mx-auto px-6 py-4 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-          <span>TitleAnalysis · YouTube Title Length Explorer</span>
-          <span>Client-side CSV &amp; percentile computation</span>
-        </div>
-      </footer>
+          {activePage === 'reports' && (
+            <ReportsPage
+              dataset={activeDataset}
+              stats={activeStats}
+              binCount={binCount}
+              variations={variations}
+              onNotify={(title, desc) => pushToast('success', title, desc)}
+            />
+          )}
+
+          {activePage === 'settings' && (
+            <SettingsPage
+              settings={settings}
+              onUpdateSettings={handleUpdateSettings}
+              onResetSettings={handleResetSettings}
+              datasets={datasets}
+              customDatasetCount={customDatasets.length}
+              historyCount={history.length}
+              onClearCustomDatasets={handleClearCustomDatasets}
+              onClearHistory={handleClearHistory}
+            />
+          )}
+        </main>
+      </div>
+
+      <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 }

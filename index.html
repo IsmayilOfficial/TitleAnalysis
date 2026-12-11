@@ -3,15 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>TitleAnalysis — YouTube Title Length Explorer</title>
+    <title>TitleAnalysis Studio — YouTube Title Intelligence &amp; Analytics</title>
     <meta
       name="description"
-      content="YouTube title length statistical analysis and distribution explorer."
+      content="YouTube title length statistical analysis, distribution exploration, and title testing studio."
     />
-    <meta property="og:title" content="TitleAnalysis" />
+    <meta property="og:title" content="TitleAnalysis Studio" />
     <meta
       property="og:description"
-      content="YouTube title length statistical analysis and distribution explorer."
+      content="YouTube title length statistical analysis, distribution exploration, and title testing studio."
     />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -19,8 +19,22 @@
       href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap"
       rel="stylesheet"
     />
+    <script>
+      (function () {
+        try {
+          var raw = localStorage.getItem('ta_studio_settings_v1');
+          var theme = raw ? JSON.parse(raw).theme : 'system';
+          var isDark =
+            theme === 'dark' ||
+            (theme !== 'light' &&
+              window.matchMedia &&
+              window.matchMedia('(prefers-color-scheme: dark)').matches);
+          if (isDark) document.documentElement.classList.add('dark');
+        } catch (e) {}
+      })();
+    </script>
   </head>
-  <body class="bg-slate-50 text-slate-900 antialiased selection:bg-indigo-900 selection:text-white">
+  <body class="antialiased selection:bg-indigo-600 selection:text-white">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

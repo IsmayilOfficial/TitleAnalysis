@@ -1,0 +1,785 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Database,
+  FileSpreadsheet,
+  PenTool,
+  Plus,
+  Search,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import {
+  DatasetEntry,
+  FullStats,
+  PageId,
+} from '../types/analysis';
+import {
+  MAX_CSV_ROWS,
+  ParsedCsvResult,
+  decodeCsvBuffer,
+  extractTitlesFromParsedCsv,
+  parseCsvText,
+} from '../lib/csvParser';
+import { getCodePointLength } from '../lib/titleAnalysis';
+import { ConfirmDialog } from '../components/ui/ConfirmDialog';
+
+interface StagedCsv {
+  fileName: string;
+  buffer: ArrayBuffer;
+  encoding: 'utf-8' | 'iso-8859-1';
+  delimiter: string;
+  parsed: ParsedCsvResult;
+  columnIndex: number;
+}
+
+interface DatasetExplorerPageProps {
+  datasets: DatasetEntry[];
+  activeDataset: DatasetEntry;
+  stats: FullStats | null;
+  defaultEncoding: 'utf-8' | 'iso-8859-1';
+  globalSearch: string;
+  onGlobalSearchChange: (q: string) => void;
+  onSelectDataset: (id: string) => void;
+  onAddDataset: (entry: DatasetEntry) => void;
+  onRemoveDataset: (id: string) => void;
+  onSendTitleToStudio: (title: string) => void;
+  onNavigate: (page: PageId) => void;
+  onNotify: (type: 'success' | 'error' | 'info', title: string, description?: string) => void;
+}
+
+export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
+  datasets,
+  activeDataset,
+  stats,
+  defaultEncoding,
+  globalSearch,
+  onGlobalSearchChange,
+  onSelectDataset,
+  onAddDataset,
+  onRemoveDataset,
+  onSendTitleToStudio,
+  onNavigate,
+  onNotify,
+}) => {
+  const [isDragging, setIsDragging] = useState(false);
+  const [stagedCsv, setStagedCsv] = useState<StagedCsv | null>(null);
+  const [csvError, setCsvError] = useState<string | null>(null);
+  const [manualName, setManualName] = useState('');
+  const [manualLines, setManualLines] = useState('');
+  const [sortBy, setSortBy] = useState<'order' | 'length-asc' | 'length-desc'>(
+    'order',
+  );
+  const [pageSize, setPageSize] = useState(100);
+  const [datasetToDelete, setDatasetToDelete] = useState<DatasetEntry | null>(
+    null,
+  );
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const stageFile = async (file: File) => {
+    try {
+      setCsvError(null);
+      const buffer = await file.arrayBuffer();
+      const text = decodeCsvBuffer(buffer, defaultEncoding);
+      const parsed = parseCsvText(text);
+      if (parsed.headers.length === 0 || parsed.rows.length === 0) {
+        setCsvError('The selected CSV file contains no readable data rows.');
+        return;
+      }
+      setStagedCsv({
+        fileName: file.name,
+        buffer,
+        encoding: defaultEncoding,
+        delimiter: parsed.delimiter,
+        parsed,
+        columnIndex: parsed.suggestedTitleColumnIndex,
+      });
+    } catch {
+      setCsvError('Unable to read the selected CSV file.');
+    }
+  };
+
+  const updateStagedParsing = (
+    nextEncoding: 'utf-8' | 'iso-8859-1',
+    nextDelimiter: string,
+  ) => {
+    if (!stagedCsv) return;
+    const text = decodeCsvBuffer(stagedCsv.buffer, nextEncoding);
+    const parsed = parseCsvText(
+      text,
+      nextDelimiter === 'auto' ? undefined : nextDelimiter,
+    );
+    setStagedCsv({
+      ...stagedCsv,
+      encoding: nextEncoding,
+      delimiter: parsed.delimiter,
+      parsed,
+      columnIndex: Math.min(
+        stagedCsv.columnIndex,
+        Math.max(0, parsed.headers.length - 1),
+      ),
+    });
+  };
+
+  const stagedExtraction = useMemo(() => {
+    if (!stagedCsv) return null;
+    return extractTitlesFromParsedCsv(
+      stagedCsv.parsed,
+      stagedCsv.columnIndex,
+      stagedCsv.encoding,
+    );
+  }, [stagedCsv]);
+
+  const handleCommitCsv = () => {
+    if (!stagedCsv || !stagedExtraction) return;
+    if (stagedExtraction.records.length === 0) {
+      onNotify(
+        'error',
+        'No valid titles found',
+        'Choose a different column or check your CSV content.',
+      );
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const newEntry: DatasetEntry = {
+      id: `csv-${Date.now()}`,
+      name: stagedCsv.fileName,
+      description: `Imported CSV dataset (${stagedExtraction.records.length.toLocaleString()} valid titles from column "${stagedExtraction.quality.titleColumn}").`,
+      provenance: 'imported-csv',
+      isBuiltIn: false,
+      createdAt: now,
+      updatedAt: now,
+      lengths: stagedExtraction.lengths,
+      records: stagedExtraction.records,
+      quality: stagedExtraction.quality,
+      rawCsvPreview: {
+        headers: stagedCsv.parsed.headers,
+        rows: stagedCsv.parsed.rows.slice(0, 10),
+        selectedColumnIndex: stagedCsv.columnIndex,
+      },
+    };
+
+    onAddDataset(newEntry);
+    setStagedCsv(null);
+    onNotify(
+      'success',
+      `Imported ${newEntry.name}`,
+      `${newEntry.lengths.length.toLocaleString()} valid titles ready for analysis.`,
+    );
+  };
+
+  const handleCreateManualDataset = (e: React.FormEvent) => {
+    e.preventDefault();
+    const rawLines = manualLines.split(/\r?\n/);
+    const nonEmpty = rawLines.map((l) => l.trim()).filter((l) => l.length > 0);
+    if (nonEmpty.length === 0) {
+      onNotify('error', 'Enter at least one non-empty title line.');
+      return;
+    }
+
+    const seen = new Set<string>();
+    let duplicateCount = 0;
+    const records = nonEmpty.map((title, id) => {
+      if (seen.has(title)) duplicateCount++;
+      else seen.add(title);
+      return { id, title, length: getCodePointLength(title) };
+    });
+
+    const now = new Date().toISOString();
+    const name = manualName.trim() || `Custom Title Batch (${records.length})`;
+    const entry: DatasetEntry = {
+      id: `manual-${Date.now()}`,
+      name,
+      description: `Manual text dataset (${records.length} title entries).`,
+      provenance: 'manual-text',
+      isBuiltIn: false,
+      createdAt: now,
+      updatedAt: now,
+      lengths: records.map((r) => r.length),
+      records,
+      quality: {
+        totalRowsDetected: rawLines.length,
+        validCount: records.length,
+        emptyRows: rawLines.length - nonEmpty.length,
+        invalidRows: 0,
+        duplicateCount,
+        uniqueTitleCount: seen.size,
+        truncated: false,
+        maxRowLimit: MAX_CSV_ROWS,
+        encoding: 'utf-8',
+        titleColumn: 'manual_input',
+      },
+    };
+
+    onAddDataset(entry);
+    setManualName('');
+    setManualLines('');
+    onNotify('success', `Created "${name}"`, `${records.length} titles loaded.`);
+  };
+
+  const filteredRecords = useMemo(() => {
+    const q = globalSearch.trim().toLowerCase();
+    const base = q
+      ? activeDataset.records.filter((r) =>
+          r.title.toLowerCase().includes(q),
+        )
+      : activeDataset.records;
+
+    if (sortBy === 'length-asc') {
+      return [...base].sort((a, b) => a.length - b.length);
+    }
+    if (sortBy === 'length-desc') {
+      return [...base].sort((a, b) => b.length - a.length);
+    }
+    return base;
+  }, [activeDataset.records, globalSearch, sortBy]);
+
+  return (
+    <div className="space-y-6">
+      {/* CSV Dropzone & Manual Creator */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
+        {/* Dropzone */}
+        <section className="xl:col-span-7 bg-white dark:bg-[#11172A] border border-slate-200 dark:border-slate-800/90 rounded-xl p-6">
+          <div className="flex items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800/80">
+            <div>
+              <h1 className="text-xl font-bold text-slate-900 dark:text-slate-50">
+                Dataset Explorer &amp; CSV Importer
+              </h1>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Import YouTube CSV files up to{' '}
+                <span className="font-mono tabular-nums">
+                  {MAX_CSV_ROWS.toLocaleString()}
+                </span>{' '}
+                rows with encoding, delimiter, and column validation.
+              </p>
+            </div>
+          </div>
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".csv,text/csv"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) stageFile(f);
+              e.target.value = '';
+            }}
+            className="hidden"
+          />
+
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDragging(true);
+            }}
+            onDragLeave={() => setIsDragging(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setIsDragging(false);
+              const f = e.dataTransfer.files?.[0];
+              if (f) stageFile(f);
+            }}
+            className={`mt-5 border-2 border-dashed rounded-xl p-8 text-center transition-colors ${
+              isDragging
+                ? 'border-indigo-500 bg-indigo-50/60 dark:bg-indigo-950/30'
+                : 'border-slate-300 dark:border-slate-700 hover:border-indigo-400 dark:hover:border-indigo-600'
+            }`}
+          >
+            <Upload className="w-8 h-8 mx-auto text-indigo-600 dark:text-indigo-400 mb-3" />
+            <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
+              Drag and drop a CSV dataset here
+            </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+              Supports UTF-8 and ISO-8859-1 (latin1) files such as{' '}
+              <code className="font-mono">russia.csv</code> or{' '}
+              <code className="font-mono">USvideos.csv</code>.
+            </p>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="mt-4 inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-600 rounded-lg transition-colors cursor-pointer"
+            >
+              Browse CSV File
+            </button>
+          </div>
+
+          {csvError && (
+            <div className="mt-4 p-3 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300">
+              {csvError}
+            </div>
+          )}
+        </section>
+
+        {/* Manual Paste Creator */}
+        <section className="xl:col-span-5 bg-white dark:bg-[#11172A] border border-slate-200 dark:border-slate-800/90 rounded-xl p-6">
+          <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+            Quick Batch Paste
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            Create an interactive dataset directly from pasted video titles
+            (one per line).
+          </p>
+
+          <form onSubmit={handleCreateManualDataset} className="mt-4 space-y-3">
+            <div>
+              <label
+                htmlFor="manual-ds-name"
+                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+              >
+                Dataset Name
+              </label>
+              <input
+                id="manual-ds-name"
+                type="text"
+                value={manualName}
+                onChange={(e) => setManualName(e.target.value)}
+                placeholder="e.g. Channel Q4 Title Candidates"
+                className="w-full px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="manual-ds-lines"
+                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+              >
+                Titles (one per line)
+              </label>
+              <textarea
+                id="manual-ds-lines"
+                rows={4}
+                value={manualLines}
+                onChange={(e) => setManualLines(e.target.value)}
+                placeholder="Paste titles here..."
+                className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+              />
+            </div>
+
+            <button
+              type="submit"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-slate-900 dark:bg-indigo-500 hover:bg-slate-800 dark:hover:bg-indigo-600 rounded-lg transition-colors cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Create Dataset
+            </button>
+          </form>
+        </section>
+      </div>
+
+      {/* Staged CSV Mapping & Validation Preview */}
+      {stagedCsv && stagedExtraction && (
+        <section className="bg-white dark:bg-[#11172A] border border-indigo-300 dark:border-indigo-700/80 rounded-xl p-6 space-y-5">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-100 dark:border-slate-800">
+            <div className="flex items-center gap-3">
+              <FileSpreadsheet className="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+              <div>
+                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                  Configure Import: {stagedCsv.fileName}
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Verify encoding, delimiter, and column mapping before adding to
+                  workspace.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setStagedCsv(null)}
+                className="px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleCommitCsv}
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-600 rounded-lg cursor-pointer"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                Import {stagedExtraction.records.length.toLocaleString()} Titles
+              </button>
+            </div>
+          </div>
+
+          {stagedExtraction.quality.truncated && (
+            <div className="flex items-start gap-2.5 p-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-300">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>
+                File exceeded the browser processing limit of{' '}
+                {MAX_CSV_ROWS.toLocaleString()} rows. Detected{' '}
+                {stagedExtraction.quality.totalRowsDetected.toLocaleString()}{' '}
+                rows; importing the first {MAX_CSV_ROWS.toLocaleString()} rows.
+              </span>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-4">
+            <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
+              <span>Encoding:</span>
+              <select
+                value={stagedCsv.encoding}
+                onChange={(e) =>
+                  updateStagedParsing(
+                    e.target.value as 'utf-8' | 'iso-8859-1',
+                    stagedCsv.delimiter,
+                  )
+                }
+                className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg font-mono text-slate-900 dark:text-slate-100"
+              >
+                <option value="iso-8859-1">latin1 (ISO-8859-1)</option>
+                <option value="utf-8">UTF-8</option>
+              </select>
+            </label>
+
+            <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
+              <span>Delimiter:</span>
+              <select
+                value={stagedCsv.delimiter}
+                onChange={(e) =>
+                  updateStagedParsing(stagedCsv.encoding, e.target.value)
+                }
+                className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg font-mono text-slate-900 dark:text-slate-100"
+              >
+                <option value=",">Comma (,)</option>
+                <option value=";">Semicolon (;)</option>
+                <option value={'\t'}>Tab (\t)</option>
+              </select>
+            </label>
+
+            <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
+              <span>Title Column:</span>
+              <select
+                value={stagedCsv.columnIndex}
+                onChange={(e) =>
+                  setStagedCsv({
+                    ...stagedCsv,
+                    columnIndex: Number(e.target.value),
+                  })
+                }
+                className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg font-mono text-slate-900 dark:text-slate-100"
+              >
+                {stagedCsv.parsed.headers.map((h, idx) => (
+                  <option key={`${h}-${idx}`} value={idx}>
+                    {h}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          {/* Import Validation Feedback */}
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-2 text-xs">
+            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+              <div className="text-slate-500 dark:text-slate-400">
+                Rows Detected
+              </div>
+              <div className="font-mono tabular-nums font-semibold text-sm text-slate-900 dark:text-slate-100 mt-0.5">
+                {stagedExtraction.quality.totalRowsDetected.toLocaleString()}
+              </div>
+            </div>
+            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+              <div className="text-slate-500 dark:text-slate-400">
+                Valid Titles
+              </div>
+              <div className="font-mono tabular-nums font-semibold text-sm text-emerald-600 dark:text-emerald-400 mt-0.5">
+                {stagedExtraction.quality.validCount.toLocaleString()}
+              </div>
+            </div>
+            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+              <div className="text-slate-500 dark:text-slate-400">
+                Invalid / Blank
+              </div>
+              <div className="font-mono tabular-nums font-semibold text-sm text-slate-900 dark:text-slate-100 mt-0.5">
+                {stagedExtraction.quality.invalidRows.toLocaleString()}
+              </div>
+            </div>
+            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+              <div className="text-slate-500 dark:text-slate-400">
+                Empty Rows
+              </div>
+              <div className="font-mono tabular-nums font-semibold text-sm text-slate-900 dark:text-slate-100 mt-0.5">
+                {stagedExtraction.quality.emptyRows.toLocaleString()}
+              </div>
+            </div>
+            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+              <div className="text-slate-500 dark:text-slate-400">
+                Duplicates
+              </div>
+              <div className="font-mono tabular-nums font-semibold text-sm text-slate-900 dark:text-slate-100 mt-0.5">
+                {stagedExtraction.quality.duplicateCount.toLocaleString()}
+              </div>
+            </div>
+          </div>
+
+          {/* Raw CSV Preview Table */}
+          <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead className="bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800">
+                <tr>
+                  {stagedCsv.parsed.headers.slice(0, 8).map((h, idx) => (
+                    <th
+                      key={`${h}-${idx}`}
+                      className={`py-2 px-3 text-left font-mono whitespace-nowrap ${
+                        idx === stagedCsv.columnIndex
+                          ? 'text-indigo-600 dark:text-indigo-400 font-semibold'
+                          : 'text-slate-500 dark:text-slate-400 font-medium'
+                      }`}
+                    >
+                      {h}
+                      {idx === stagedCsv.columnIndex ? ' (selected)' : ''}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {stagedCsv.parsed.rows.slice(0, 6).map((row, rIdx) => (
+                  <tr key={rIdx}>
+                    {stagedCsv.parsed.headers.slice(0, 8).map((_, cIdx) => (
+                      <td
+                        key={cIdx}
+                        className={`py-2 px-3 truncate max-w-[200px] ${
+                          cIdx === stagedCsv.columnIndex
+                            ? 'text-slate-900 dark:text-slate-100 font-medium'
+                            : 'text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        {row[cIdx] ?? ''}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* Dataset Library Switcher */}
+      <section className="bg-white dark:bg-[#11172A] border border-slate-200 dark:border-slate-800/90 rounded-xl p-6">
+        <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800/80">
+          <div className="flex items-center gap-2">
+            <Database className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+              Loaded Datasets ({datasets.length})
+            </h2>
+          </div>
+        </div>
+
+        <div className="mt-4 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          {datasets.map((ds) => {
+            const isActive = ds.id === activeDataset.id;
+            return (
+              <div
+                key={ds.id}
+                className={`p-4 rounded-xl border transition-colors flex flex-col justify-between gap-3 ${
+                  isActive
+                    ? 'border-indigo-500 bg-indigo-50/40 dark:bg-indigo-950/25'
+                    : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                }`}
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onSelectDataset(ds.id)}
+                      className="text-left text-sm font-semibold text-slate-900 dark:text-slate-100 hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer"
+                    >
+                      {ds.name}
+                    </button>
+                    {!ds.isBuiltIn && (
+                      <button
+                        type="button"
+                        onClick={() => setDatasetToDelete(ds)}
+                        aria-label={`Remove ${ds.name}`}
+                        className="text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 p-1 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 line-clamp-2">
+                    {ds.description}
+                  </p>
+                </div>
+
+                <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+                  <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                    {ds.lengths.length.toLocaleString()} rows
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onSelectDataset(ds.id)}
+                    className={`font-medium cursor-pointer ${
+                      isActive
+                        ? 'text-indigo-600 dark:text-indigo-400'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                    }`}
+                  >
+                    {isActive ? 'Active' : 'Activate'}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Active Dataset Records & Validation Inspector */}
+      <section className="bg-white dark:bg-[#11172A] border border-slate-200 dark:border-slate-800/90 rounded-xl p-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800/80">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+              Active Dataset Inspector: {activeDataset.name}
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-mono tabular-nums">
+              Valid: {activeDataset.quality.validCount.toLocaleString()} ·
+              Duplicates: {activeDataset.quality.duplicateCount.toLocaleString()}{' '}
+              · Invalid: {activeDataset.quality.invalidRows.toLocaleString()}
+              {stats ? ` · Mean: ${stats.mean.toFixed(1)} chars` : ''}
+            </p>
+          </div>
+        </div>
+
+        {activeDataset.records.length === 0 ? (
+          <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
+            This synthetic baseline stores 40,739 numeric character lengths
+            reconstructed from the notebook summary (original title strings
+            were not included in the repository). Select the Curated Sample or
+            import a CSV to inspect and search individual titles.
+          </div>
+        ) : (
+          <div className="mt-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
+              <div className="relative flex-1 max-w-sm">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={globalSearch}
+                  onChange={(e) => onGlobalSearchChange(e.target.value)}
+                  placeholder="Search titles..."
+                  aria-label="Filter active dataset titles"
+                  className="w-full pl-9 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 dark:text-slate-400">
+                <span className="font-mono tabular-nums">
+                  Showing {Math.min(filteredRecords.length, pageSize).toLocaleString()}{' '}
+                  of {filteredRecords.length.toLocaleString()}
+                </span>
+                <select
+                  value={sortBy}
+                  onChange={(e) =>
+                    setSortBy(
+                      e.target.value as 'order' | 'length-asc' | 'length-desc',
+                    )
+                  }
+                  aria-label="Sort title records"
+                  className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-200 cursor-pointer"
+                >
+                  <option value="order">Original order</option>
+                  <option value="length-desc">Longest first</option>
+                  <option value="length-asc">Shortest first</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+              <div className="max-h-96 overflow-y-auto">
+                <table className="w-full text-xs">
+                  <thead className="bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 sticky top-0">
+                    <tr className="text-slate-500 dark:text-slate-400">
+                      <th className="py-2.5 px-3 text-left font-medium w-14">
+                        #
+                      </th>
+                      <th className="py-2.5 px-3 text-left font-medium">
+                        Title
+                      </th>
+                      <th className="py-2.5 px-3 text-right font-medium w-24">
+                        Chars
+                      </th>
+                      <th className="py-2.5 px-3 text-right font-medium w-32">
+                        Action
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                    {filteredRecords.slice(0, pageSize).map((rec) => (
+                      <tr
+                        key={rec.id}
+                        className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
+                      >
+                        <td className="py-2 px-3 font-mono tabular-nums text-slate-400">
+                          {rec.id + 1}
+                        </td>
+                        <td className="py-2 px-3 text-slate-800 dark:text-slate-200 max-w-lg truncate">
+                          {rec.title}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100 font-medium">
+                          {rec.length}
+                        </td>
+                        <td className="py-2 px-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSendTitleToStudio(rec.title);
+                              onNavigate('title-studio');
+                            }}
+                            className="inline-flex items-center gap-1 font-medium text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer whitespace-nowrap"
+                          >
+                            <PenTool className="w-3 h-3" />
+                            Analyze
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                    {filteredRecords.length === 0 && (
+                      <tr>
+                        <td
+                          colSpan={4}
+                          className="py-8 text-center text-slate-500 dark:text-slate-400"
+                        >
+                          No matching titles found.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {filteredRecords.length > pageSize && (
+              <div className="mt-3 text-center">
+                <button
+                  type="button"
+                  onClick={() => setPageSize((s) => s + 200)}
+                  className="px-4 py-1.5 text-xs font-medium text-indigo-600 dark:text-indigo-400 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  Show 200 more rows
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      <ConfirmDialog
+        open={datasetToDelete !== null}
+        title="Remove imported dataset?"
+        description={`"${datasetToDelete?.name ?? ''}" will be removed from your local workspace. Built-in datasets are unaffected.`}
+        confirmLabel="Remove Dataset"
+        destructive
+        onConfirm={() => {
+          if (datasetToDelete) {
+            onRemoveDataset(datasetToDelete.id);
+            setDatasetToDelete(null);
+          }
+        }}
+        onCancel={() => setDatasetToDelete(null)}
+      />
+    </div>
+  );
+};
