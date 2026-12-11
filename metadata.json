@@ -1,0 +1,5 @@
+{
+  "name": "TitleAnalysis",
+  "description": "YouTube title length statistical analysis and distribution explorer.",
+  "requestFramePermissions": []
+}
