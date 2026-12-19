@@ -129,8 +129,8 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
               Report Center &amp; Data Exports
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Download statistical summaries, comparison matrices, keyword reports, outlier lists,
-              scored title reports, or print a formatted PDF.
+              Download formatted PDF reports (with embedded histogram &amp; KDE chart), combined
+              stats &amp; percentile CSVs, comparison matrices, keyword reports, and outlier lists.
             </p>
           </div>
 

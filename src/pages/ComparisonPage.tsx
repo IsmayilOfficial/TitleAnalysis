@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Download, GitCompare, Info } from 'lucide-react';
+import { Check, Download, FlaskConical, GitCompare, Info } from 'lucide-react';
 import { DatasetEntry, FullStats } from '../types/analysis';
 import { computeFullStats } from '../lib/titleAnalysis';
 import { exportMultiDatasetComparisonCsv } from '../lib/exportUtils';
+import { compareTwoSamples, formatPValue } from '../lib/twoSampleTests';
 import { MultiDatasetOverlayChart } from '../components/charts/MultiDatasetOverlayChart';
 
 const COMPARISON_PALETTE = [
@@ -67,6 +68,18 @@ export const ComparisonPage: React.FC<ComparisonPageProps> = ({
   }, [validSelectedIds, datasets, percentiles]);
 
   const primary = comparedEntries[0] ?? null;
+
+  const twoSampleTests = useMemo(() => {
+    if (comparedEntries.length < 2 || !primary) return [];
+    return comparedEntries.slice(1).map((entry) =>
+      compareTwoSamples(
+        primary.dataset.name,
+        primary.dataset.lengths,
+        entry.dataset.name,
+        entry.dataset.lengths,
+      ),
+    );
+  }, [comparedEntries, primary]);
 
   const summaryObservations = useMemo(() => {
     if (comparedEntries.length < 2 || !primary) return [];
@@ -293,6 +306,212 @@ export const ComparisonPage: React.FC<ComparisonPageProps> = ({
               })}
             </tbody>
           </table>
+        </section>
+      )}
+
+      {/* Hypothesis Testing & Effect Sizes (Welch t-test & Mann-Whitney U) */}
+      {twoSampleTests.length > 0 && primary && (
+        <section className="surface-card rounded-xl p-6 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-slate-100 dark:border-slate-800/80">
+            <div className="flex items-center gap-2">
+              <FlaskConical className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+              <div>
+                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                  Hypothesis Testing &amp; Effect Sizes
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Two-tailed parametric (Welch&apos;s t-test) and non-parametric (tie-corrected
+                  Mann-Whitney U) tests versus {primary.dataset.name}.
+                </p>
+              </div>
+            </div>
+            <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+              α = 0.05 (two-tailed)
+            </span>
+          </div>
+
+          <div className="space-y-4">
+            {twoSampleTests.map((res, idx) => {
+              const color = COMPARISON_PALETTE[(idx + 1) % COMPARISON_PALETTE.length];
+              return (
+                <div
+                  key={`${res.referenceName}-${res.targetName}`}
+                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/40 p-4 space-y-4"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${color.dot}`} />
+                      <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                        {res.targetName}
+                        <span className="font-normal text-slate-500 dark:text-slate-400">
+                          {' '}
+                          vs {res.referenceName}
+                        </span>
+                      </h3>
+                    </div>
+                    <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
+                      n = {res.nTarget.toLocaleString()} vs {res.nRef.toLocaleString()}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 text-xs">
+                    {/* Welch's t-test */}
+                    <div className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-[#0d1324] p-3.5 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-800 dark:text-slate-200">
+                          Welch&apos;s t-test
+                        </span>
+                        {res.welch && (
+                          <span
+                            className={`text-[11px] font-mono font-medium ${
+                              res.welch.significant05
+                                ? 'text-indigo-600 dark:text-indigo-400'
+                                : 'text-slate-500 dark:text-slate-400'
+                            }`}
+                          >
+                            {res.welch.significant05 ? 'p < 0.05' : 'Not sig.'}
+                          </span>
+                        )}
+                      </div>
+                      {res.welch ? (
+                        <dl className="space-y-1 font-mono tabular-nums text-[11px]">
+                          <div className="flex justify-between">
+                            <dt className="font-sans text-slate-500">t statistic</dt>
+                            <dd className="text-slate-900 dark:text-slate-100">
+                              {Number.isFinite(res.welch.tStatistic)
+                                ? res.welch.tStatistic.toFixed(3)
+                                : '∞'}
+                            </dd>
+                          </div>
+                          <div className="flex justify-between">
+                            <dt className="font-sans text-slate-500">Degrees of freedom</dt>
+                            <dd className="text-slate-900 dark:text-slate-100">
+                              {res.welch.df.toFixed(1)}
+                            </dd>
+                          </div>
+                          <div className="flex justify-between">
+                            <dt className="font-sans text-slate-500">p-value</dt>
+                            <dd className="font-semibold text-slate-900 dark:text-slate-100">
+                              {formatPValue(res.welch.pValue)}
+                            </dd>
+                          </div>
+                          <div className="flex justify-between gap-2">
+                            <dt className="font-sans text-slate-500 shrink-0">95% CI (Δ mean)</dt>
+                            <dd className="text-slate-700 dark:text-slate-300 text-right">
+                              [{res.welch.ci95Low.toFixed(2)}, {res.welch.ci95High.toFixed(2)}]
+                            </dd>
+                          </div>
+                        </dl>
+                      ) : (
+                        <p className="text-[11px] text-slate-500">Need ≥ 2 values per dataset.</p>
+                      )}
+                    </div>
+
+                    {/* Mann-Whitney U */}
+                    <div className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-[#0d1324] p-3.5 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-800 dark:text-slate-200">
+                          Mann-Whitney U
+                        </span>
+                        {res.mannWhitney && (
+                          <span
+                            className={`text-[11px] font-mono font-medium ${
+                              res.mannWhitney.significant05
+                                ? 'text-indigo-600 dark:text-indigo-400'
+                                : 'text-slate-500 dark:text-slate-400'
+                            }`}
+                          >
+                            {res.mannWhitney.significant05 ? 'p < 0.05' : 'Not sig.'}
+                          </span>
+                        )}
+                      </div>
+                      {res.mannWhitney ? (
+                        <dl className="space-y-1 font-mono tabular-nums text-[11px]">
+                          <div className="flex justify-between">
+                            <dt className="font-sans text-slate-500">U statistic</dt>
+                            <dd className="text-slate-900 dark:text-slate-100">
+                              {Math.round(res.mannWhitney.uStatistic).toLocaleString()}
+                            </dd>
+                          </div>
+                          <div className="flex justify-between">
+                            <dt className="font-sans text-slate-500">z score</dt>
+                            <dd className="text-slate-900 dark:text-slate-100">
+                              {res.mannWhitney.zScore.toFixed(3)}
+                            </dd>
+                          </div>
+                          <div className="flex justify-between">
+                            <dt className="font-sans text-slate-500">p-value</dt>
+                            <dd className="font-semibold text-slate-900 dark:text-slate-100">
+                              {formatPValue(res.mannWhitney.pValue)}
+                            </dd>
+                          </div>
+                          <div className="flex justify-between">
+                            <dt className="font-sans text-slate-500">Tie correction</dt>
+                            <dd className="font-sans text-slate-700 dark:text-slate-300">
+                              {res.mannWhitney.tieCorrected ? 'Applied' : 'No ties'}
+                            </dd>
+                          </div>
+                        </dl>
+                      ) : (
+                        <p className="text-[11px] text-slate-500">Insufficient observations.</p>
+                      )}
+                    </div>
+
+                    {/* Effect Sizes */}
+                    <div className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-[#0d1324] p-3.5 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-800 dark:text-slate-200">
+                          Effect Size
+                        </span>
+                        {res.welch && (
+                          <span className="text-[11px] font-medium text-violet-600 dark:text-violet-400">
+                            {res.welch.magnitude}
+                          </span>
+                        )}
+                      </div>
+                      {res.welch && res.mannWhitney ? (
+                        <dl className="space-y-1 font-mono tabular-nums text-[11px]">
+                          <div className="flex justify-between">
+                            <dt className="font-sans text-slate-500">Cohen&apos;s d</dt>
+                            <dd className="text-slate-900 dark:text-slate-100">
+                              {res.welch.cohensD >= 0 ? '+' : ''}
+                              {res.welch.cohensD.toFixed(3)}
+                            </dd>
+                          </div>
+                          <div className="flex justify-between">
+                            <dt className="font-sans text-slate-500">Hedges&apos; g</dt>
+                            <dd className="font-semibold text-slate-900 dark:text-slate-100">
+                              {res.welch.hedgesG >= 0 ? '+' : ''}
+                              {res.welch.hedgesG.toFixed(3)}
+                            </dd>
+                          </div>
+                          <div className="flex justify-between">
+                            <dt className="font-sans text-slate-500">Rank-biserial r</dt>
+                            <dd className="text-slate-900 dark:text-slate-100">
+                              {res.mannWhitney.rankBiserialR >= 0 ? '+' : ''}
+                              {res.mannWhitney.rankBiserialR.toFixed(3)}
+                            </dd>
+                          </div>
+                          <div className="flex justify-between">
+                            <dt className="font-sans text-slate-500">Non-parametric size</dt>
+                            <dd className="font-sans text-slate-700 dark:text-slate-300">
+                              {res.mannWhitney.magnitude}
+                            </dd>
+                          </div>
+                        </dl>
+                      ) : (
+                        <p className="text-[11px] text-slate-500">Insufficient observations.</p>
+                      )}
+                    </div>
+                  </div>
+
+                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    {res.interpretation}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
         </section>
       )}
 

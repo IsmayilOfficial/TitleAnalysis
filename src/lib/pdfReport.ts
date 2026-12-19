@@ -9,6 +9,7 @@ import {
   SingleTitleAnalysis,
   TitleScoreBreakdown,
 } from '../types/analysis';
+import { computeGaussianKde } from './titleAnalysis';
 
 export interface PdfReportInput {
   dataset: DatasetEntry;
@@ -88,6 +89,217 @@ function drawSectionHeading(doc: jsPDF, title: string, y: number): number {
   doc.setLineWidth(0.3);
   doc.line(14, nextY + 2, 196, nextY + 2);
   return nextY + 6;
+}
+
+/**
+ * Renders a print-ready high-DPI PNG of the Histogram + Gaussian KDE curve
+ * with mean and median markers so PDF exports stay crisp regardless of UI theme.
+ */
+function renderHistogramKdePngDataUrl(
+  lengths: number[],
+  bins: HistogramBin[],
+  stats: FullStats,
+): string | null {
+  if (typeof document === 'undefined' || lengths.length === 0 || bins.length === 0) {
+    return null;
+  }
+
+  const width = 1200;
+  const height = 470;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  // White print canvas background
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, width, height);
+
+  // Outer frame border
+  ctx.strokeStyle = '#e2e8f0';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(1, 1, width - 2, height - 2);
+
+  const margin = { top: 54, right: 34, bottom: 64, left: 86 };
+  const plotW = width - margin.left - margin.right;
+  const plotH = height - margin.top - margin.bottom;
+
+  const domainMin = bins[0].x0;
+  const domainMax = bins[bins.length - 1].x1;
+  const span = Math.max(1, domainMax - domainMin);
+
+  const kde = computeGaussianKde(lengths, domainMin, domainMax, 120);
+  let maxDensity = 0.0001;
+  for (const b of bins) {
+    if (b.density > maxDensity) maxDensity = b.density;
+  }
+  for (const pt of kde) {
+    if (pt.density > maxDensity) maxDensity = pt.density;
+  }
+  maxDensity *= 1.15;
+
+  const xScale = (val: number) => margin.left + ((val - domainMin) / span) * plotW;
+  const yScale = (density: number) =>
+    margin.top + plotH - (density / maxDensity) * plotH;
+
+  // Horizontal grid lines & Y-axis ticks
+  ctx.font = '500 18px Helvetica, Arial, sans-serif';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  const ySteps = 4;
+  for (let i = 0; i <= ySteps; i++) {
+    const frac = i / ySteps;
+    const dVal = maxDensity * frac;
+    const py = yScale(dVal);
+
+    ctx.beginPath();
+    ctx.strokeStyle = i === 0 ? '#94a3b8' : '#e2e8f0';
+    ctx.lineWidth = i === 0 ? 1.5 : 1;
+    if (i > 0) ctx.setLineDash([5, 5]);
+    else ctx.setLineDash([]);
+    ctx.moveTo(margin.left, py);
+    ctx.lineTo(width - margin.right, py);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.fillStyle = '#64748b';
+    ctx.fillText(dVal.toFixed(3), margin.left - 12, py);
+  }
+
+  // Histogram density bars
+  for (const b of bins) {
+    const x0 = xScale(b.x0);
+    const x1 = xScale(b.x1);
+    const barW = Math.max(1, x1 - x0 - 2);
+    const barTop = yScale(b.density);
+    const barH = Math.max(0, margin.top + plotH - barTop);
+
+    const grad = ctx.createLinearGradient(0, barTop, 0, margin.top + plotH);
+    grad.addColorStop(0, 'rgba(79, 70, 229, 0.72)');
+    grad.addColorStop(1, 'rgba(99, 102, 241, 0.25)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(x0 + 1, barTop, barW, barH);
+
+    ctx.strokeStyle = 'rgba(79, 70, 229, 0.45)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x0 + 1, barTop, barW, barH);
+  }
+
+  // Gaussian KDE Curve
+  if (kde.length > 1) {
+    ctx.beginPath();
+    kde.forEach((pt, idx) => {
+      const px = xScale(pt.x);
+      const py = yScale(pt.density);
+      if (idx === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    });
+    ctx.strokeStyle = '#7c3aed';
+    ctx.lineWidth = 3.5;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.stroke();
+  }
+
+  // Mean & Median Vertical Markers
+  const meanX = xScale(stats.mean);
+  const medianX = xScale(stats.median);
+
+  const drawMarker = (x: number, color: string, label: string, labelOffsetY: number) => {
+    ctx.save();
+    ctx.beginPath();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([7, 5]);
+    ctx.moveTo(x, margin.top);
+    ctx.lineTo(x, margin.top + plotH);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.font = 'bold 16px Helvetica, Arial, sans-serif';
+    const textW = ctx.measureText(label).width;
+    const boxW = textW + 14;
+    const clampedX = Math.max(margin.left + boxW / 2, Math.min(width - margin.right - boxW / 2, x));
+    const boxY = margin.top + labelOffsetY;
+    ctx.fillStyle = color;
+    ctx.fillRect(clampedX - boxW / 2, boxY, boxW, 24);
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, clampedX, boxY + 12.5);
+    ctx.restore();
+  };
+
+  const closeMarkers = Math.abs(meanX - medianX) < 120;
+  drawMarker(meanX, '#4f46e5', `Mean ${stats.mean.toFixed(1)}`, 6);
+  drawMarker(
+    medianX,
+    '#059669',
+    `Median ${stats.median.toFixed(1)}`,
+    closeMarkers ? 34 : 6,
+  );
+
+  // X-axis ticks
+  ctx.font = '500 18px Helvetica, Arial, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = '#64748b';
+  const xTicks = 6;
+  for (let i = 0; i <= xTicks; i++) {
+    const val = domainMin + (span * i) / xTicks;
+    const px = xScale(val);
+    ctx.fillText(String(Math.round(val)), px, margin.top + plotH + 10);
+  }
+
+  // Axis Labels
+  ctx.font = 'bold 18px Helvetica, Arial, sans-serif';
+  ctx.fillStyle = '#334155';
+  ctx.textAlign = 'center';
+  ctx.fillText('Title Length (characters)', margin.left + plotW / 2, height - 26);
+
+  ctx.save();
+  ctx.translate(26, margin.top + plotH / 2);
+  ctx.rotate(-Math.PI / 2);
+  ctx.textAlign = 'center';
+  ctx.fillText('Probability Density', 0, 0);
+  ctx.restore();
+
+  // Top Header Legend
+  ctx.font = '600 17px Helvetica, Arial, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#1e293b';
+  ctx.fillText(`Histogram Density (${bins.length} bins) & Gaussian KDE`, margin.left, 24);
+
+  const legendItems = [
+    { label: 'Histogram', color: '#4f46e5', kind: 'box' as const },
+    { label: 'KDE Curve', color: '#7c3aed', kind: 'line' as const },
+    { label: 'Mean', color: '#4f46e5', kind: 'dash' as const },
+    { label: 'Median', color: '#059669', kind: 'dash' as const },
+  ];
+  let lx = width - margin.right - 445;
+  ctx.font = '500 16px Helvetica, Arial, sans-serif';
+  for (const item of legendItems) {
+    if (item.kind === 'box') {
+      ctx.fillStyle = 'rgba(79, 70, 229, 0.55)';
+      ctx.fillRect(lx, 17, 16, 14);
+    } else {
+      ctx.beginPath();
+      ctx.strokeStyle = item.color;
+      ctx.lineWidth = item.kind === 'line' ? 3.5 : 2.5;
+      ctx.setLineDash(item.kind === 'dash' ? [5, 4] : []);
+      ctx.moveTo(lx, 24);
+      ctx.lineTo(lx + 20, 24);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.fillStyle = '#475569';
+    ctx.fillText(item.label, lx + 25, 24);
+    lx += item.kind === 'box' ? 115 : 110;
+  }
+
+  return canvas.toDataURL('image/png');
 }
 
 export function buildStatisticalPdfDocument(input: PdfReportInput): jsPDF {
@@ -305,8 +517,20 @@ export function buildStatisticalPdfDocument(input: PdfReportInput): jsPDF {
 
   y = getLastTableY(doc, y + 60) + 8;
 
-  // 3. Percentile Breakdown Table
-  y = drawSectionHeading(doc, '3. Percentile Distribution Table', y);
+  // 3. Embedded Histogram & Gaussian KDE Distribution Chart
+  const chartDataUrl = renderHistogramKdePngDataUrl(dataset.lengths, bins, stats);
+  let sectionNum = 3;
+  if (chartDataUrl) {
+    y = ensureRoom(doc, y, 86);
+    y = drawSectionHeading(doc, `${sectionNum}. Title Length Distribution & KDE Chart`, y);
+    sectionNum++;
+    doc.addImage(chartDataUrl, 'PNG', 14, y, 182, 71.3);
+    y += 78;
+  }
+
+  // 4. Percentile Breakdown Table
+  y = drawSectionHeading(doc, `${sectionNum}. Percentile Distribution Table`, y);
+  sectionNum++;
   const percentileRows = stats.percentiles.map((p) => [
     p.label,
     `${(p.percentile * 100).toFixed(0)}%`,
@@ -340,13 +564,14 @@ export function buildStatisticalPdfDocument(input: PdfReportInput): jsPDF {
 
   y = getLastTableY(doc, y + 40) + 8;
 
-  // 4. Histogram Distribution Bins Table
+  // Histogram Distribution Bins Table
   if (bins.length > 0) {
     y = drawSectionHeading(
       doc,
-      `4. Histogram Length Distribution (${bins.length} Bins)`,
+      `${sectionNum}. Histogram Length Distribution (${bins.length} Bins)`,
       y,
     );
+    sectionNum++;
     const binRows = bins.map((b) => [
       `Bin ${b.index + 1}`,
       `${b.x0.toFixed(1)} - ${b.x1.toFixed(1)} chars`,
@@ -375,8 +600,6 @@ export function buildStatisticalPdfDocument(input: PdfReportInput): jsPDF {
 
     y = getLastTableY(doc, y + 40) + 8;
   }
-
-  let sectionNum = 5;
 
   // 5. Keyword Intelligence & Structural Patterns (if real text records exist)
   if (keywordIntel && keywordIntel.unigrams.length > 0) {

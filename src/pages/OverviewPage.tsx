@@ -90,26 +90,63 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
     return `Approximately symmetric distribution (G1 = ${stats.skewness.toFixed(2)}), with mean (${stats.mean.toFixed(1)}) close to median (${stats.median.toFixed(1)}).`;
   }, [stats]);
 
-  const kpiCards = useMemo(() => {
+  const summaryCards = useMemo(() => {
     if (!stats) return [];
+    const iqrDelta = showBaselineDelta
+      ? `${stats.iqr - baselineStats!.iqr >= 0 ? '+' : ''}${(stats.iqr - baselineStats!.iqr).toFixed(1)} vs baseline`
+      : null;
+    const meanDelta = showBaselineDelta
+      ? `${stats.mean - baselineStats!.mean >= 0 ? '+' : ''}${(stats.mean - baselineStats!.mean).toFixed(1)} vs baseline`
+      : null;
+    const span = stats.max - stats.min;
+    const q1Pct = span > 0 ? ((stats.q1 - stats.min) / span) * 100 : 0;
+    const iqrPct = span > 0 ? ((stats.q3 - stats.q1) / span) * 100 : 100;
+
     return [
       {
-        label: 'Total Titles',
+        id: 'total-titles',
+        label: 'Total Title Count',
         value: stats.count.toLocaleString(),
-        subtext: `${dataset.quality.uniqueTitleCount > 0 ? `${dataset.quality.uniqueTitleCount.toLocaleString()} unique strings` : 'Synthetic length observations'}`,
+        unit: 'titles',
+        subtext:
+          dataset.quality.uniqueTitleCount > 0
+            ? `${dataset.quality.uniqueTitleCount.toLocaleString()} unique · ${dataset.quality.duplicateCount.toLocaleString()} duplicates`
+            : 'Synthetic length observations',
         icon: Hash,
         delta: null as string | null,
+        rangeBar: null as { leftPct: number; widthPct: number; minLabel: string; maxLabel: string } | null,
       },
       {
-        label: 'Mean Title Length',
+        id: 'avg-length',
+        label: 'Average Length',
         value: `${stats.mean.toFixed(2)}`,
         unit: 'chars',
-        subtext: 'Arithmetic average length',
+        subtext: `Median ${stats.median.toFixed(1)} chars · SD ${stats.std.toFixed(1)}`,
         icon: Scale,
-        delta: showBaselineDelta
-          ? `${stats.mean - baselineStats!.mean >= 0 ? '+' : ''}${(stats.mean - baselineStats!.mean).toFixed(1)} vs baseline`
-          : null,
+        delta: meanDelta,
+        rangeBar: null as { leftPct: number; widthPct: number; minLabel: string; maxLabel: string } | null,
       },
+      {
+        id: 'iqr-range',
+        label: 'IQR Range',
+        value: `${stats.q1.toFixed(1)} – ${stats.q3.toFixed(1)}`,
+        unit: 'chars',
+        subtext: `Spread: ${stats.iqr.toFixed(1)} chars (middle 50%)`,
+        icon: Minimize2,
+        delta: iqrDelta,
+        rangeBar: {
+          leftPct: Math.max(0, Math.min(100, q1Pct)),
+          widthPct: Math.max(2, Math.min(100 - q1Pct, iqrPct)),
+          minLabel: `${stats.min}`,
+          maxLabel: `${stats.max}`,
+        },
+      },
+    ];
+  }, [stats, dataset.quality.uniqueTitleCount, dataset.quality.duplicateCount, showBaselineDelta, baselineStats]);
+
+  const secondaryKpiCards = useMemo(() => {
+    if (!stats) return [];
+    return [
       {
         label: 'Median Title Length',
         value: `${stats.median.toFixed(1)}`,
@@ -147,7 +184,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
         delta: null,
       },
     ];
-  }, [stats, dataset.quality.uniqueTitleCount, showBaselineDelta, baselineStats]);
+  }, [stats, showBaselineDelta, baselineStats]);
 
   return (
     <div className="space-y-6">
@@ -207,44 +244,102 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
         </div>
       </section>
 
-      {/* 6 KPI Cards */}
+      {/* Dataset Summary Statistics Cards (Total Title Count, Average Length, IQR Range) */}
       {stats ? (
-        <section
-          aria-label="Key statistical indicators"
-          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4"
-        >
-          {kpiCards.map((card) => {
-            const Icon = card.icon;
-            return (
-              <div
-                key={card.label}
-                className="surface-card rounded-xl p-5 hover:-translate-y-0.5 transition-all duration-150"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                    {card.label}
-                  </span>
-                  <span className="w-7 h-7 rounded-lg bg-indigo-50 dark:bg-indigo-500/12 flex items-center justify-center shrink-0">
-                    <Icon className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                  </span>
-                </div>
-                <div className="mt-3 flex items-baseline gap-1.5">
-                  <span className="text-2xl font-bold font-mono tabular-nums tracking-tight text-slate-900 dark:text-slate-50">
-                    {card.value}
-                  </span>
-                  {card.unit && (
-                    <span className="text-xs text-slate-400 dark:text-slate-500">
+        <div className="space-y-4">
+          <section
+            aria-label="Dataset summary statistics"
+            className="grid grid-cols-1 md:grid-cols-3 gap-4"
+          >
+            {summaryCards.map((card) => {
+              const Icon = card.icon;
+              return (
+                <div
+                  key={card.id}
+                  className="surface-card rounded-xl p-5 sm:p-6 hover:-translate-y-0.5 transition-all duration-150 flex flex-col justify-between"
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      {card.label}
+                    </span>
+                    <span className="w-8 h-8 rounded-lg bg-indigo-50 dark:bg-indigo-500/12 flex items-center justify-center shrink-0">
+                      <Icon className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                    </span>
+                  </div>
+                  <div className="mt-3 flex items-baseline gap-2">
+                    <span className="text-2xl sm:text-3xl font-bold font-mono tabular-nums tracking-tight text-slate-900 dark:text-slate-50">
+                      {card.value}
+                    </span>
+                    <span className="text-xs font-medium text-slate-400 dark:text-slate-500">
                       {card.unit}
                     </span>
+                  </div>
+                  {card.rangeBar && (
+                    <div className="mt-3 flex items-center gap-2 text-[10px] font-mono tabular-nums text-slate-400 dark:text-slate-500">
+                      <span>{card.rangeBar.minLabel}</span>
+                      <div className="relative flex-1 h-1.5 rounded-full bg-slate-100 dark:bg-slate-800/90 overflow-hidden">
+                        <div
+                          className="absolute top-0 bottom-0 rounded-full bg-gradient-to-r from-indigo-600 to-violet-500 dark:from-indigo-500 dark:to-violet-400"
+                          style={{
+                            left: `${card.rangeBar.leftPct}%`,
+                            width: `${card.rangeBar.widthPct}%`,
+                          }}
+                        />
+                      </div>
+                      <span>{card.rangeBar.maxLabel}</span>
+                    </div>
                   )}
+                  <div className="mt-2 flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+                    <span className="truncate">{card.subtext}</span>
+                    {card.delta && (
+                      <span className="font-mono tabular-nums text-[11px] font-medium text-indigo-600 dark:text-indigo-400 shrink-0">
+                        {card.delta}
+                      </span>
+                    )}
+                  </div>
                 </div>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 truncate">
-                  {card.delta ?? card.subtext}
-                </p>
-              </div>
-            );
-          })}
-        </section>
+              );
+            })}
+          </section>
+
+          {/* Secondary Key Statistical Indicators */}
+          <section
+            aria-label="Key statistical indicators"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"
+          >
+            {secondaryKpiCards.map((card) => {
+              const Icon = card.icon;
+              return (
+                <div
+                  key={card.label}
+                  className="surface-card rounded-xl p-5 hover:-translate-y-0.5 transition-all duration-150"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                      {card.label}
+                    </span>
+                    <span className="w-7 h-7 rounded-lg bg-indigo-50 dark:bg-indigo-500/12 flex items-center justify-center shrink-0">
+                      <Icon className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                    </span>
+                  </div>
+                  <div className="mt-3 flex items-baseline gap-1.5">
+                    <span className="text-2xl font-bold font-mono tabular-nums tracking-tight text-slate-900 dark:text-slate-50">
+                      {card.value}
+                    </span>
+                    {card.unit && (
+                      <span className="text-xs text-slate-400 dark:text-slate-500">
+                        {card.unit}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 truncate">
+                    {card.delta ?? card.subtext}
+                  </p>
+                </div>
+              );
+            })}
+          </section>
+        </div>
       ) : (
         <div className="surface-card rounded-xl p-8 text-center">
           <p className="text-sm text-slate-600 dark:text-slate-400">

@@ -29,6 +29,7 @@ import { analyzeReadability, scoreTitleWithConfig } from '../lib/titleScoring';
 import { exportScoredVariationsCsv } from '../lib/exportUtils';
 import { DEFAULT_SCORING_WEIGHTS } from '../lib/storage';
 import { HistogramChart } from '../components/charts/HistogramChart';
+import { YouTubePreviewCard } from '../components/studio/YouTubePreviewCard';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 
 interface TitleStudioPageProps {
@@ -446,6 +447,12 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
           </div>
         )}
       </section>
+
+      {/* Live YouTube Desktop & Mobile Truncation Previews */}
+      <YouTubePreviewCard
+        title={draftTitle}
+        datasetMedian={stats?.median ?? null}
+      />
 
       {/* Transparent Title Intelligence Scoring + Readability */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
