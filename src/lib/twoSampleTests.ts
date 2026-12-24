@@ -136,7 +136,7 @@ function regularizedIncompleteBeta(a: number, b: number, x: number): number {
 /**
  * Two-tailed Student's t-distribution p-value for statistic t and degrees of freedom df.
  */
-function studentTTwoTailedPValue(t: number, df: number): number {
+export function studentTTwoTailedPValue(t: number, df: number): number {
   if (!Number.isFinite(t) || !Number.isFinite(df) || df <= 0) return 1;
   const x = df / (df + t * t);
   const p = regularizedIncompleteBeta(df / 2, 0.5, x);

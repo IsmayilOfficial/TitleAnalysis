@@ -1,14 +1,17 @@
 import React, { useMemo, useState } from 'react';
-import { Calendar, Download, Search, TrendingUp } from 'lucide-react';
-import { DatasetEntry, FullStats } from '../types/analysis';
+import { Activity, Calendar, Download, Search, TrendingUp } from 'lucide-react';
+import { DatasetEntry, FullStats, PageId } from '../types/analysis';
 import { computeFullStats } from '../lib/titleAnalysis';
 import { analyzeTrends } from '../lib/trendAnalysis';
-import { exportOutliersCsv } from '../lib/exportUtils';
+import { analyzeOutcomeCorrelation } from '../lib/outcomeCorrelation';
+import { formatPValue } from '../lib/twoSampleTests';
+import { exportOutliersCsv, exportSampleYouTubeCsv } from '../lib/exportUtils';
 import { HistogramChart } from '../components/charts/HistogramChart';
 import { BoxPlotChart } from '../components/charts/BoxPlotChart';
 import { EcdfChart } from '../components/charts/EcdfChart';
 import { ComparisonOverlayChart } from '../components/charts/ComparisonOverlayChart';
 import { TrendTimeSeriesChart } from '../components/charts/TrendTimeSeriesChart';
+import { OutcomeScatterChart } from '../components/charts/OutcomeScatterChart';
 import { DescribeTable } from '../components/DescribeTable';
 
 interface AnalyticsPageProps {
@@ -23,6 +26,7 @@ interface AnalyticsPageProps {
   onToggleKde: () => void;
   showMarkers: boolean;
   onToggleMarkers: () => void;
+  onNavigate?: (page: PageId) => void;
   onNotify: (type: 'success' | 'error' | 'info', title: string, description?: string) => void;
 }
 
@@ -38,6 +42,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
   onToggleKde,
   showMarkers,
   onToggleMarkers,
+  onNavigate,
   onNotify,
 }) => {
   const [showPercentileLines, setShowPercentileLines] = useState(true);
@@ -97,6 +102,15 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
   }, [filteredStats, dataset.records, minFilter, maxFilter, outlierSideFilter, outlierSearch]);
 
   const trendAnalysis = useMemo(() => analyzeTrends(dataset.records), [dataset.records]);
+
+  const outcomeCorrelation = useMemo(
+    () =>
+      analyzeOutcomeCorrelation(
+        dataset.records,
+        dataset.quality.outcomeColumn || 'views',
+      ),
+    [dataset.records, dataset.quality.outcomeColumn],
+  );
 
   const isFiltered = minFilter.trim() !== '' || maxFilter.trim() !== '';
 
@@ -447,6 +461,138 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
             </div>
           )}
         </div>
+      </section>
+
+      {/* Outcome Correlation & Scatter Analysis */}
+      <section className="space-y-4">
+        <div className="surface-card rounded-xl p-6 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800/80">
+            <div className="flex items-center gap-2">
+              <Activity className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+              <div>
+                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                  Length vs. Outcome Correlation Analysis
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Pearson r, Spearman rho, OLS regression trendline, and bucketed averages using
+                  mapped numeric metrics ({dataset.quality.outcomeColumn ?? 'views / likes'}).
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {!outcomeCorrelation.hasOutcomes ? (
+            <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-6 text-center space-y-3">
+              <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                No numeric outcome column mapped in {dataset.name}
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xl mx-auto leading-relaxed">
+                {outcomeCorrelation.interpretation} This platform never invents view counts or
+                likes. Import a CSV with a <code className="font-mono">views</code>,{' '}
+                <code className="font-mono">likes</code>, or <code className="font-mono">score</code>{' '}
+                column, or download our sample CSV with dates and views to explore correlation charts.
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const filename = exportSampleYouTubeCsv();
+                    onNotify('success', 'Downloaded Sample CSV', filename);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 rounded-lg hover:bg-indigo-100 dark:hover:bg-indigo-900/60 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Download Sample CSV (Dates + Views)
+                </button>
+                {onNavigate && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('dataset-explorer')}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-600 rounded-lg cursor-pointer"
+                  >
+                    Open Dataset Explorer
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <>
+              {/* Correlation Summary Cards */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/50 p-4 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-slate-700 dark:text-slate-300">
+                      Pearson r (Linear)
+                    </span>
+                    <span className="font-mono text-[11px] text-indigo-600 dark:text-indigo-400">
+                      {outcomeCorrelation.pearson?.strength ?? 'N/A'}
+                    </span>
+                  </div>
+                  <div className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-50">
+                    {outcomeCorrelation.pearson
+                      ? `${outcomeCorrelation.pearson.coefficient >= 0 ? '+' : ''}${outcomeCorrelation.pearson.coefficient.toFixed(3)}`
+                      : 'N/A'}
+                  </div>
+                  <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                    {outcomeCorrelation.pearson
+                      ? `t = ${outcomeCorrelation.pearson.tStatistic.toFixed(2)}, p = ${formatPValue(outcomeCorrelation.pearson.pValue)} (df = ${outcomeCorrelation.pearson.df})`
+                      : 'Zero variance'}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/50 p-4 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-slate-700 dark:text-slate-300">
+                      Spearman rho (Rank)
+                    </span>
+                    <span className="font-mono text-[11px] text-violet-600 dark:text-violet-400">
+                      {outcomeCorrelation.spearman?.strength ?? 'N/A'}
+                    </span>
+                  </div>
+                  <div className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-50">
+                    {outcomeCorrelation.spearman
+                      ? `${outcomeCorrelation.spearman.coefficient >= 0 ? '+' : ''}${outcomeCorrelation.spearman.coefficient.toFixed(3)}`
+                      : 'N/A'}
+                  </div>
+                  <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                    {outcomeCorrelation.spearman
+                      ? `t = ${outcomeCorrelation.spearman.tStatistic.toFixed(2)}, p = ${formatPValue(outcomeCorrelation.spearman.pValue)} (robust to outliers)`
+                      : 'Zero variance'}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/50 p-4 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-slate-700 dark:text-slate-300">
+                      Pearson r (Log10)
+                    </span>
+                    <span className="font-mono text-[11px] text-emerald-600 dark:text-emerald-400">
+                      {outcomeCorrelation.pearsonLog?.strength ?? 'N/A'}
+                    </span>
+                  </div>
+                  <div className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-50">
+                    {outcomeCorrelation.pearsonLog
+                      ? `${outcomeCorrelation.pearsonLog.coefficient >= 0 ? '+' : ''}${outcomeCorrelation.pearsonLog.coefficient.toFixed(3)}`
+                      : 'N/A'}
+                  </div>
+                  <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                    {outcomeCorrelation.pearsonLog && outcomeCorrelation.logRegression
+                      ? `R² = ${outcomeCorrelation.logRegression.rSquared.toFixed(3)}, p = ${formatPValue(outcomeCorrelation.pearsonLog.pValue)}`
+                      : 'Skew-adjusted'}
+                  </p>
+                </div>
+              </div>
+
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                {outcomeCorrelation.interpretation}
+              </p>
+            </>
+          )}
+        </div>
+
+        {outcomeCorrelation.hasOutcomes && (
+          <OutcomeScatterChart result={outcomeCorrelation} />
+        )}
       </section>
 
       {/* Quick Side-by-Side Comparison */}

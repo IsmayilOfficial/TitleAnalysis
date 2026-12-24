@@ -483,3 +483,55 @@ function slugify(input: string): string {
       .slice(0, 40) || 'dataset'
   );
 }
+
+/**
+ * Generates a clearly-labeled sample CSV containing 30 synthetic YouTube-style rows
+ * with ISO published_at dates and skewed views values so users can immediately test
+ * Trend Analysis, Length vs Outcome Scatter/Correlation, and Outcome-weighted scoring.
+ */
+export function exportSampleYouTubeCsv(): string {
+  const sampleRows: Array<[string, string, string, number]> = [
+    ['vid-01', 'How to Build a Fast Web App in 10 Minutes', '2025-01-08', 184200],
+    ['vid-02', 'React Performance Tips You Actually Need', '2025-01-19', 96400],
+    ['vid-03', 'Why Most Dashboards Fail Users', '2025-02-02', 41200],
+    ['vid-04', 'TypeScript Patterns That Save Hours Every Week', '2025-02-14', 248900],
+    ['vid-05', 'CSS Grid Tutorial', '2025-02-27', 29800],
+    ['vid-06', 'Complete Guide to Modern Web Analytics & Visualization (2025 Edition)', '2025-03-11', 74500],
+    ['vid-07', '5 SQL Indexing Mistakes Slowing Down Your Database', '2025-03-22', 312000],
+    ['vid-08', 'Debugging Memory Leaks in Production Node.js Services', '2025-04-04', 129500],
+    ['vid-09', 'Vite vs Webpack Build Speed Benchmark', '2025-04-16', 162400],
+    ['vid-10', 'Clean UI Design Rules in 7 Minutes', '2025-04-29', 418000],
+    ['vid-11', 'Understanding Statistical Significance Without Heavy Math', '2025-05-10', 221300],
+    ['vid-12', 'How to Structure Large React Codebases for Long-Term Maintainability', '2025-05-23', 68400],
+    ['vid-13', 'Dark Mode Contrast Mistakes to Avoid', '2025-06-05', 87900],
+    ['vid-14', 'Top 10 Keyboard Shortcuts Every Developer Uses Daily', '2025-06-17', 534000],
+    ['vid-15', 'API Rate Limiting Explained Simply', '2025-06-30', 143700],
+    ['vid-16', 'Building an Interactive SVG Chart From Scratch', '2025-07-12', 194800],
+    ['vid-17', 'What Is Skewness? Visual Data Tutorial', '2025-07-24', 56200],
+    ['vid-18', 'Zero-Dependency CSV Parsing in the Browser Explained Step by Step', '2025-08-06', 47300],
+    ['vid-19', 'Why Your App Feels Slow (And How to Fix It)', '2025-08-18', 289400],
+    ['vid-20', 'IndexedDB vs localStorage: When to Use Each', '2025-08-31', 118600],
+    ['vid-21', 'Short vs Long Titles: Data Breakdown', '2025-09-12', 367000],
+    ['vid-22', 'How Caching Works in Real Production Systems', '2025-09-25', 152900],
+    ['vid-23', 'Everything About Percentiles and Quartiles (P10 to P95 Visual Guide)', '2025-10-07', 61200],
+    ['vid-24', 'Minimalist Color Systems That Look Professional', '2025-10-19', 204500],
+    ['vid-25', 'Quick Git Tricks for Faster Reviews', '2025-11-01', 93100],
+    ['vid-26', 'Full-Stack Architecture Walkthrough for Small SaaS Teams in 2025', '2025-11-14', 82400],
+    ['vid-27', '7 Data Storytelling Mistakes to Stop Making', '2025-11-26', 274600],
+    ['vid-28', 'Live Coding a Responsive Analytics Shell', '2025-12-04', 65800],
+    ['vid-29', 'How to Read Box Plots and Outliers Fast', '2025-12-12', 178300],
+    ['vid-30', 'An Extremely Long Over-Detailed Video Title Example Demonstrating How Truncation Cuts Off Past Sixty and One Hundred Characters', '2025-12-20', 18400],
+  ];
+
+  const lines = [
+    'video_id,title,published_at,views',
+    ...sampleRows.map(([id, title, date, views]) =>
+      [escapeCsvField(id), escapeCsvField(title), date, views].join(','),
+    ),
+  ];
+
+  const filename = 'sample_youtube_titles_with_dates_views.csv';
+  triggerFileDownload(lines.join('\n'), filename, 'text/csv;charset=utf-8;');
+  return filename;
+}
+

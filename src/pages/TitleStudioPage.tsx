@@ -30,6 +30,8 @@ import { exportScoredVariationsCsv } from '../lib/exportUtils';
 import { DEFAULT_SCORING_WEIGHTS } from '../lib/storage';
 import { HistogramChart } from '../components/charts/HistogramChart';
 import { YouTubePreviewCard } from '../components/studio/YouTubePreviewCard';
+import { TitleFixChecklist } from '../components/studio/TitleFixChecklist';
+import { AbPreviewCard } from '../components/studio/AbPreviewCard';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 
 interface TitleStudioPageProps {
@@ -39,6 +41,7 @@ interface TitleStudioPageProps {
   onDraftTitleChange: (title: string) => void;
   variations: TitleVariation[];
   onAddVariation: (title: string) => void;
+  onAddVariationsBulk?: (titles: string[]) => number;
   onRemoveVariation: (id: string) => void;
   history: TitleHistoryEntry[];
   onSaveToHistory: (title: string) => void;
@@ -61,6 +64,7 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
   onDraftTitleChange,
   variations,
   onAddVariation,
+  onAddVariationsBulk,
   onRemoveVariation,
   history,
   onSaveToHistory,
@@ -81,6 +85,8 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [showScoringConfig, setShowScoringConfig] = useState(false);
+  const [showBulkPaste, setShowBulkPaste] = useState(false);
+  const [bulkText, setBulkText] = useState('');
   const [selectedCollectionId, setSelectedCollectionId] = useState<string>(
     collections[0]?.id ?? '',
   );
@@ -147,6 +153,37 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
     }
     return mapped;
   }, [variations, stats, keywordIntel, dataset.records, scoringWeights, sortOrder]);
+
+  const topVariationId = useMemo(() => {
+    if (analyzedVariations.length < 2) return null;
+    const sorted = [...analyzedVariations].sort((a, b) => {
+      if (b.score.overallScore !== a.score.overallScore) {
+        return b.score.overallScore - a.score.overallScore;
+      }
+      return b.readability.score - a.readability.score;
+    });
+    return sorted[0].variation.id;
+  }, [analyzedVariations]);
+
+  const handleBulkPasteSubmit = () => {
+    const lines = bulkText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (lines.length === 0) return;
+
+    if (onAddVariationsBulk) {
+      const added = onAddVariationsBulk(lines);
+      onNotify(
+        added > 0 ? `Scored & added ${added} title${added === 1 ? '' : 's'}` : 'All pasted titles already exist',
+      );
+    } else {
+      lines.forEach((l) => onAddVariation(l));
+      onNotify(`Added ${lines.length} title${lines.length === 1 ? '' : 's'}`);
+    }
+    setBulkText('');
+    setShowBulkPaste(false);
+  };
 
   const handleCopy = async (text: string, key: string) => {
     try {
@@ -446,6 +483,17 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
             </p>
           </div>
         )}
+
+        <TitleFixChecklist
+          title={draftTitle}
+          stats={stats}
+          uppercaseRatio={readability.uppercaseRatio}
+          readabilityScore={readability.score}
+          onApplyFix={(next, label) => {
+            onDraftTitleChange(next);
+            onNotify(`Applied: ${label}`);
+          }}
+        />
       </section>
 
       {/* Live YouTube Desktop & Mobile Truncation Previews */}
@@ -661,6 +709,23 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
         compactControls={true}
       />
 
+      {/* Side-by-Side A/B YouTube Feed Preview */}
+      {analyzedVariations.length >= 2 && (
+        <AbPreviewCard
+          items={analyzedVariations.map((x) => ({
+            id: x.variation.id,
+            title: x.variation.title,
+            analysis: x.result,
+            readability: x.readability,
+            score: x.score,
+          }))}
+          onLoadDraft={(title) => {
+            onDraftTitleChange(title);
+            onNotify('Loaded draft into editor');
+          }}
+        />
+      )}
+
       {/* Multiple Title Comparison + Collections + History */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* Comparison Table */}
@@ -698,6 +763,15 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
 
               <button
                 type="button"
+                onClick={() => setShowBulkPaste((v) => !v)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 rounded-lg hover:bg-indigo-100 dark:hover:bg-indigo-900/60 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Bulk Paste
+              </button>
+
+              <button
+                type="button"
                 disabled={analyzedVariations.length === 0}
                 onClick={() => {
                   exportScoredVariationsCsv(
@@ -718,13 +792,53 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
             </div>
           </div>
 
+          {showBulkPaste && (
+            <div className="mt-4 rounded-xl border border-indigo-200/80 dark:border-indigo-900/70 bg-indigo-50/40 dark:bg-indigo-950/20 p-4 space-y-2.5">
+              <label
+                htmlFor="bulk-titles-textarea"
+                className="block text-xs font-medium text-slate-800 dark:text-slate-200"
+              >
+                Paste multiple candidate titles (one per line)
+              </label>
+              <textarea
+                id="bulk-titles-textarea"
+                rows={4}
+                value={bulkText}
+                onChange={(e) => setBulkText(e.target.value)}
+                placeholder={'How to Build Faster Web Apps in 10 Minutes\nWhy Your Dashboard Feels Slow (And How to Fix It)\n5 UI Contrast Mistakes to Avoid'}
+                className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+              />
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowBulkPaste(false)}
+                  className="px-3 py-1.5 text-xs text-slate-600 dark:text-slate-300 hover:text-slate-900 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={!bulkText.trim()}
+                  onClick={handleBulkPasteSubmit}
+                  className="px-3.5 py-1.5 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg disabled:opacity-40 cursor-pointer"
+                >
+                  Score &amp; Add All
+                </button>
+              </div>
+            </div>
+          )}
+
           {analyzedVariations.length === 0 ? (
             <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
               No variations added yet. Type a title above and click{' '}
               <span className="font-medium text-indigo-600 dark:text-indigo-400">
                 Add to Comparison
               </span>
-              .
+              , or use{' '}
+              <span className="font-medium text-indigo-600 dark:text-indigo-400">
+                Bulk Paste
+              </span>{' '}
+              to score multiple drafts at once.
             </div>
           ) : (
             <div className="mt-4 overflow-x-auto">
@@ -741,19 +855,32 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                  {analyzedVariations.map(({ variation, result, readability: vr, score }) => (
+                  {analyzedVariations.map(({ variation, result, readability: vr, score }) => {
+                    const isTop = variation.id === topVariationId;
+                    return (
                     <tr
                       key={variation.id}
-                      className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
+                      className={
+                        isTop
+                          ? 'bg-indigo-50/60 dark:bg-indigo-950/30 hover:bg-indigo-50/90 dark:hover:bg-indigo-950/45 transition-colors'
+                          : 'hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors'
+                      }
                     >
                       <td className="py-2.5 pr-3">
-                        <button
-                          type="button"
-                          onClick={() => onDraftTitleChange(variation.title)}
-                          className="text-left text-slate-800 dark:text-slate-200 hover:text-indigo-600 dark:hover:text-indigo-400 font-medium cursor-pointer"
-                        >
-                          {variation.title}
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => onDraftTitleChange(variation.title)}
+                            className="text-left text-slate-800 dark:text-slate-200 hover:text-indigo-600 dark:hover:text-indigo-400 font-medium cursor-pointer"
+                          >
+                            {variation.title}
+                          </button>
+                          {isTop && (
+                            <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-indigo-600 text-white shrink-0">
+                              Top Score
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="py-2.5 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100">
                         {result.charCount}
@@ -797,7 +924,8 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
                         </div>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

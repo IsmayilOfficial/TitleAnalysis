@@ -373,13 +373,47 @@ export function App() {
     setVariations((prev) => {
       if (prev.some((v) => v.title === title)) return prev;
       const next = [
-        { id: `var-${Date.now()}`, title, createdAt: new Date().toISOString() },
+        {
+          id: `var-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          title,
+          createdAt: new Date().toISOString(),
+        },
         ...prev,
       ];
       saveVariations(next);
       return next;
     });
   }, []);
+
+  const handleAddVariationsBulk = useCallback(
+    (titles: string[]) => {
+      const existing = new Set(variations.map((v) => v.title.toLowerCase()));
+      const additions: TitleVariation[] = [];
+      const baseTs = Date.now();
+      const iso = new Date().toISOString();
+      titles.forEach((raw, idx) => {
+        const clean = raw.trim();
+        if (!clean || existing.has(clean.toLowerCase())) return;
+        existing.add(clean.toLowerCase());
+        additions.push({
+          id: `var-${baseTs}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+          title: clean,
+          createdAt: iso,
+        });
+      });
+      if (additions.length === 0) return 0;
+      setVariations((prev) => {
+        const prevSet = new Set(prev.map((v) => v.title.toLowerCase()));
+        const uniqueNew = additions.filter((a) => !prevSet.has(a.title.toLowerCase()));
+        if (uniqueNew.length === 0) return prev;
+        const next = [...uniqueNew, ...prev];
+        saveVariations(next);
+        return next;
+      });
+      return additions.length;
+    },
+    [variations],
+  );
 
   const handleRemoveVariation = useCallback((id: string) => {
     setVariations((prev) => {
@@ -597,6 +631,7 @@ export function App() {
               onToggleKde={() => setShowKde((v) => !v)}
               showMarkers={showMarkers}
               onToggleMarkers={() => setShowMarkers((v) => !v)}
+              onNavigate={setActivePage}
               onNotify={pushToast}
             />
           )}
@@ -635,6 +670,7 @@ export function App() {
               onDraftTitleChange={setDraftTitle}
               variations={variations}
               onAddVariation={handleAddVariation}
+              onAddVariationsBulk={handleAddVariationsBulk}
               onRemoveVariation={handleRemoveVariation}
               history={history}
               onSaveToHistory={handleSaveToHistory}

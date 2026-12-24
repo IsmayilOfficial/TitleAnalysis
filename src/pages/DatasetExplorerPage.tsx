@@ -21,7 +21,10 @@ import {
   parseCsvText,
 } from '../lib/csvParser';
 import { getCodePointLength } from '../lib/titleAnalysis';
-import { exportDatasetRecordsCsv } from '../lib/exportUtils';
+import {
+  exportDatasetRecordsCsv,
+  exportSampleYouTubeCsv,
+} from '../lib/exportUtils';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 
 interface StagedCsv {
@@ -311,13 +314,30 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
               <code className="font-mono">russia.csv</code> or{' '}
               <code className="font-mono">USvideos.csv</code>.
             </p>
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="mt-4 inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-600 rounded-lg transition-colors cursor-pointer"
-            >
-              Browse CSV File
-            </button>
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-600 rounded-lg transition-colors cursor-pointer"
+              >
+                Browse CSV File
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const filename = exportSampleYouTubeCsv();
+                  onNotify(
+                    'success',
+                    'Downloaded Sample CSV',
+                    `${filename} (30 titles with dates & views)`,
+                  );
+                }}
+                className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 rounded-lg transition-colors cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Download Sample CSV (Dates + Views)
+              </button>
+            </div>
           </div>
 
           {csvError && (
