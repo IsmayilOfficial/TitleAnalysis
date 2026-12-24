@@ -316,7 +316,7 @@ export function exportKeywordsCsv(
   intel: KeywordIntelligenceResult,
 ): void {
   const lines = [
-    'type,term_or_phrase,occurrences,title_count,title_share_pct,avg_title_length',
+    'type,term_or_phrase,occurrences,title_count,title_share_pct,avg_title_length,avg_outcome,median_outcome,outcome_count',
     ...intel.unigrams.map((u) =>
       [
         'unigram',
@@ -325,6 +325,9 @@ export function exportKeywordsCsv(
         u.documentCount,
         u.documentPct.toFixed(2),
         u.avgTitleLength.toFixed(2),
+        u.avgOutcome !== null ? u.avgOutcome.toFixed(2) : '',
+        u.medianOutcome !== null ? u.medianOutcome.toFixed(2) : '',
+        u.outcomeCount,
       ].join(','),
     ),
     ...intel.bigrams.map((b) =>
@@ -335,6 +338,9 @@ export function exportKeywordsCsv(
         '',
         b.pct.toFixed(2),
         '',
+        '',
+        '',
+        '',
       ].join(','),
     ),
     ...intel.trigrams.map((t) =>
@@ -344,6 +350,9 @@ export function exportKeywordsCsv(
         t.count,
         '',
         t.pct.toFixed(2),
+        '',
+        '',
+        '',
         '',
       ].join(','),
     ),

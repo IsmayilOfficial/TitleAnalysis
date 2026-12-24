@@ -1,4 +1,6 @@
 import {
+  KeywordDiffEntry,
+  KeywordDiffResult,
   KeywordEntry,
   KeywordIntelligenceResult,
   NgramEntry,
@@ -6,6 +8,7 @@ import {
   TitleRecord,
   WordLengthBucket,
 } from '../types/analysis';
+import { computeQuantileFromSorted } from './titleAnalysis';
 
 export const DEFAULT_STOP_WORDS: string[] = [
   'a', 'about', 'above', 'after', 'again', 'against', 'all', 'am', 'an', 'and',
@@ -80,8 +83,7 @@ export function analyzeKeywordIntelligence(
       count: number;
       docCount: number;
       lengthSum: number;
-      outcomeSum: number;
-      outcomeCount: number;
+      outcomes: number[];
     }
   >();
   const bigramCounts = new Map<string, number>();
@@ -185,8 +187,7 @@ export function analyzeKeywordIntelligence(
           count: 0,
           docCount: 0,
           lengthSum: 0,
-          outcomeSum: 0,
-          outcomeCount: 0,
+          outcomes: [],
         };
         unigramStats.set(tok, entry);
       }
@@ -196,8 +197,7 @@ export function analyzeKeywordIntelligence(
         entry.docCount++;
         entry.lengthSum += rec.length;
         if (rec.views !== undefined && Number.isFinite(rec.views)) {
-          entry.outcomeSum += rec.views;
-          entry.outcomeCount++;
+          entry.outcomes.push(rec.views);
         }
       }
     }
@@ -233,16 +233,28 @@ export function analyzeKeywordIntelligence(
   }
 
   const unigrams: KeywordEntry[] = Array.from(unigramStats.entries())
-    .map(([term, st]) => ({
-      term,
-      count: st.count,
-      documentCount: st.docCount,
-      documentPct: totalTitlesAnalyzed > 0 ? (st.docCount / totalTitlesAnalyzed) * 100 : 0,
-      avgTitleLength: st.docCount > 0 ? st.lengthSum / st.docCount : 0,
-      avgOutcome: st.outcomeCount > 0 ? st.outcomeSum / st.outcomeCount : null,
-    }))
+    .map(([term, st]) => {
+      let avgOutcome: number | null = null;
+      let medianOutcome: number | null = null;
+      if (st.outcomes.length > 0) {
+        const sum = st.outcomes.reduce((acc, v) => acc + v, 0);
+        avgOutcome = sum / st.outcomes.length;
+        const sorted = [...st.outcomes].sort((a, b) => a - b);
+        medianOutcome = computeQuantileFromSorted(sorted, 0.5);
+      }
+      return {
+        term,
+        count: st.count,
+        documentCount: st.docCount,
+        documentPct: totalTitlesAnalyzed > 0 ? (st.docCount / totalTitlesAnalyzed) * 100 : 0,
+        avgTitleLength: st.docCount > 0 ? st.lengthSum / st.docCount : 0,
+        avgOutcome,
+        medianOutcome,
+        outcomeCount: st.outcomes.length,
+      };
+    })
     .sort((a, b) => b.count - a.count || b.documentCount - a.documentCount)
-    .slice(0, 60);
+    .slice(0, 120);
 
   const bigrams: NgramEntry[] = Array.from(bigramCounts.entries())
     .map(([phrase, count]) => ({
@@ -299,5 +311,64 @@ export function analyzeKeywordIntelligence(
     wordLengthDistribution,
     patterns,
     activeStopWords: Array.from(stopWords).sort(),
+  };
+}
+
+/**
+ * Compares two keyword intelligence results to identify shared terms that
+ * over-index in either dataset as well as terms unique to each dataset.
+ */
+export function compareKeywordSets(
+  primary: KeywordIntelligenceResult,
+  secondary: KeywordIntelligenceResult,
+): KeywordDiffResult {
+  const primaryMap = new Map<string, KeywordEntry>();
+  const secondaryMap = new Map<string, KeywordEntry>();
+
+  for (const item of primary.unigrams) primaryMap.set(item.term, item);
+  for (const item of secondary.unigrams) secondaryMap.set(item.term, item);
+
+  const shared: KeywordDiffEntry[] = [];
+  const onlyInPrimary: KeywordEntry[] = [];
+  const onlyInSecondary: KeywordEntry[] = [];
+
+  for (const pItem of primary.unigrams) {
+    const sItem = secondaryMap.get(pItem.term);
+    if (sItem) {
+      shared.push({
+        term: pItem.term,
+        primaryCount: pItem.documentCount,
+        primaryPct: pItem.documentPct,
+        secondaryCount: sItem.documentCount,
+        secondaryPct: sItem.documentPct,
+        deltaPct: pItem.documentPct - sItem.documentPct,
+      });
+    } else {
+      onlyInPrimary.push(pItem);
+    }
+  }
+
+  for (const sItem of secondary.unigrams) {
+    if (!primaryMap.has(sItem.term)) {
+      onlyInSecondary.push(sItem);
+    }
+  }
+
+  shared.sort((a, b) => Math.abs(b.deltaPct) - Math.abs(a.deltaPct));
+
+  const overIndexedPrimary = [...shared]
+    .filter((d) => d.deltaPct > 0.05)
+    .sort((a, b) => b.deltaPct - a.deltaPct);
+
+  const overIndexedSecondary = [...shared]
+    .filter((d) => d.deltaPct < -0.05)
+    .sort((a, b) => a.deltaPct - b.deltaPct);
+
+  return {
+    shared,
+    overIndexedPrimary,
+    overIndexedSecondary,
+    onlyInPrimary: onlyInPrimary.slice(0, 20),
+    onlyInSecondary: onlyInSecondary.slice(0, 20),
   };
 }

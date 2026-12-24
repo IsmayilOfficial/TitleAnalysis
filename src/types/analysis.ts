@@ -184,6 +184,25 @@ export interface KeywordEntry {
   documentPct: number;
   avgTitleLength: number;
   avgOutcome: number | null;
+  medianOutcome: number | null;
+  outcomeCount: number;
+}
+
+export interface KeywordDiffEntry {
+  term: string;
+  primaryCount: number;
+  primaryPct: number;
+  secondaryCount: number;
+  secondaryPct: number;
+  deltaPct: number; // primaryPct - secondaryPct
+}
+
+export interface KeywordDiffResult {
+  shared: KeywordDiffEntry[];
+  overIndexedPrimary: KeywordDiffEntry[];
+  overIndexedSecondary: KeywordDiffEntry[];
+  onlyInPrimary: KeywordEntry[];
+  onlyInSecondary: KeywordEntry[];
 }
 
 export interface NgramEntry {

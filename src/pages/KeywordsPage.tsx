@@ -2,19 +2,23 @@ import React, { useMemo, useState } from 'react';
 import {
   Download,
   Filter,
+  GitCompare,
   Hash,
   PenTool,
   Plus,
   RotateCcw,
   Search,
   SlidersHorizontal,
+  TrendingUp,
   X,
 } from 'lucide-react';
 import { DatasetEntry, PageId } from '../types/analysis';
 import {
   DEFAULT_STOP_WORDS,
   analyzeKeywordIntelligence,
+  compareKeywordSets,
 } from '../lib/keywordIntelligence';
+import { formatOutcomeCompact } from '../lib/outcomeCorrelation';
 import { exportKeywordsCsv } from '../lib/exportUtils';
 
 interface KeywordsPageProps {
@@ -50,9 +54,13 @@ export const KeywordsPage: React.FC<KeywordsPageProps> = ({
   const [minWordLen, setMinWordLen] = useState(2);
   const [maxWordLen, setMaxWordLen] = useState(24);
   const [activeNgramTab, setActiveNgramTab] = useState<'unigrams' | 'bigrams' | 'trigrams'>('unigrams');
+  const [keywordSort, setKeywordSort] = useState<'frequency' | 'avgOutcome' | 'medianOutcome'>('frequency');
+  const [compareDatasetId, setCompareDatasetId] = useState<string>('');
   const [selectedKeyword, setSelectedKeyword] = useState<string | null>(null);
   const [stopWordInput, setStopWordInput] = useState('');
   const [showStopWordManager, setShowStopWordManager] = useState(false);
+
+  const outcomeLabel = dataset.quality.outcomeColumn || 'views';
 
   const intel = useMemo(
     () =>
@@ -75,6 +83,68 @@ export const KeywordsPage: React.FC<KeywordsPageProps> = ({
       searchFilter,
     ],
   );
+
+  const hasOutcomeData = useMemo(
+    () => intel.unigrams.some((u) => u.outcomeCount > 0 && u.avgOutcome !== null),
+    [intel.unigrams],
+  );
+
+  const effectiveSort = hasOutcomeData ? keywordSort : 'frequency';
+
+  const sortedUnigrams = useMemo(() => {
+    const items = [...intel.unigrams];
+    if (effectiveSort === 'avgOutcome') {
+      return items
+        .filter((u) => u.avgOutcome !== null && u.outcomeCount > 0)
+        .sort((a, b) => (b.avgOutcome ?? 0) - (a.avgOutcome ?? 0) || b.outcomeCount - a.outcomeCount);
+    }
+    if (effectiveSort === 'medianOutcome') {
+      return items
+        .filter((u) => u.medianOutcome !== null && u.outcomeCount > 0)
+        .sort(
+          (a, b) =>
+            (b.medianOutcome ?? 0) - (a.medianOutcome ?? 0) || b.outcomeCount - a.outcomeCount,
+        );
+    }
+    return items.sort((a, b) => b.count - a.count || b.documentCount - a.documentCount);
+  }, [intel.unigrams, effectiveSort]);
+
+  const comparableTextDatasets = useMemo(
+    () => datasets.filter((d) => d.id !== dataset.id && d.records.length > 0),
+    [datasets, dataset.id],
+  );
+
+  const resolvedCompareDataset = useMemo(() => {
+    if (comparableTextDatasets.length === 0) return null;
+    return (
+      comparableTextDatasets.find((d) => d.id === compareDatasetId) ??
+      comparableTextDatasets[0]
+    );
+  }, [comparableTextDatasets, compareDatasetId]);
+
+  const compareIntel = useMemo(() => {
+    if (!resolvedCompareDataset) return null;
+    return analyzeKeywordIntelligence(
+      resolvedCompareDataset.records,
+      customStopWords,
+      disabledDefaultStopWords,
+      {
+        minWordLength: minWordLen,
+        maxWordLength: maxWordLen,
+      },
+    );
+  }, [
+    resolvedCompareDataset,
+    customStopWords,
+    disabledDefaultStopWords,
+    minWordLen,
+    maxWordLen,
+  ]);
+
+  const keywordDiff = useMemo(() => {
+    if (!compareIntel) return null;
+    return compareKeywordSets(intel, compareIntel);
+  }, [intel, compareIntel]);
 
   const matchingTitles = useMemo(() => {
     if (!selectedKeyword) return [];
@@ -133,7 +203,14 @@ export const KeywordsPage: React.FC<KeywordsPageProps> = ({
     );
   }
 
-  const maxUnigramCount = intel.unigrams[0]?.count ?? 1;
+  const maxUnigramMetric =
+    sortedUnigrams.length === 0
+      ? 1
+      : effectiveSort === 'avgOutcome'
+        ? Math.max(1, sortedUnigrams[0].avgOutcome ?? 1)
+        : effectiveSort === 'medianOutcome'
+          ? Math.max(1, sortedUnigrams[0].medianOutcome ?? 1)
+          : Math.max(1, sortedUnigrams[0].count);
   const maxBigramCount = intel.bigrams[0]?.count ?? 1;
   const maxTrigramCount = intel.trigrams[0]?.count ?? 1;
   const maxWordBucketPct = Math.max(
@@ -348,16 +425,88 @@ export const KeywordsPage: React.FC<KeywordsPageProps> = ({
             </div>
           </div>
 
+          {activeNgramTab === 'unigrams' && (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-slate-900">
+                <button
+                  type="button"
+                  onClick={() => setKeywordSort('frequency')}
+                  className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+                    effectiveSort === 'frequency'
+                      ? 'bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  Frequency
+                </button>
+                <button
+                  type="button"
+                  disabled={!hasOutcomeData}
+                  onClick={() => setKeywordSort('avgOutcome')}
+                  title={
+                    hasOutcomeData
+                      ? `Rank keywords by mean ${outcomeLabel}`
+                      : 'Import a CSV with a numeric views/outcome column to rank by average outcome'
+                  }
+                  className={`px-2.5 py-1 rounded-md font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer ${
+                    effectiveSort === 'avgOutcome'
+                      ? 'bg-white dark:bg-slate-800 text-emerald-600 dark:text-emerald-400 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  Avg Outcome
+                </button>
+                <button
+                  type="button"
+                  disabled={!hasOutcomeData}
+                  onClick={() => setKeywordSort('medianOutcome')}
+                  title={
+                    hasOutcomeData
+                      ? `Rank keywords by median ${outcomeLabel}`
+                      : 'Import a CSV with a numeric views/outcome column to rank by median outcome'
+                  }
+                  className={`px-2.5 py-1 rounded-md font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer ${
+                    effectiveSort === 'medianOutcome'
+                      ? 'bg-white dark:bg-slate-800 text-emerald-600 dark:text-emerald-400 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  Median Outcome
+                </button>
+              </div>
+              {hasOutcomeData ? (
+                <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 dark:text-emerald-400">
+                  <TrendingUp className="w-3 h-3" />
+                  Outcome metric: <span className="font-mono">{outcomeLabel}</span> (descriptive, not causal)
+                </span>
+              ) : (
+                <span className="text-[11px] text-slate-400">
+                  Outcome rankings unlock when a numeric views/likes column is mapped
+                </span>
+              )}
+            </div>
+          )}
+
           <div className="mt-4 space-y-2.5">
             {activeNgramTab === 'unigrams' &&
-              (intel.unigrams.length === 0 ? (
+              (sortedUnigrams.length === 0 ? (
                 <p className="py-8 text-center text-xs text-slate-500">
                   No matching keywords found with current filters.
                 </p>
               ) : (
-                intel.unigrams.slice(0, 18).map((u) => {
-                  const pctWidth = Math.max(4, (u.count / maxUnigramCount) * 100);
+                sortedUnigrams.slice(0, 18).map((u) => {
+                  const activeMetric =
+                    effectiveSort === 'avgOutcome'
+                      ? u.avgOutcome ?? 0
+                      : effectiveSort === 'medianOutcome'
+                        ? u.medianOutcome ?? 0
+                        : u.count;
+                  const pctWidth = Math.max(4, (activeMetric / maxUnigramMetric) * 100);
                   const active = selectedKeyword === u.term;
+                  const barGradient =
+                    effectiveSort === 'frequency'
+                      ? 'from-indigo-600 to-violet-500'
+                      : 'from-emerald-600 to-teal-500';
                   return (
                     <button
                       key={u.term}
@@ -369,18 +518,27 @@ export const KeywordsPage: React.FC<KeywordsPageProps> = ({
                           : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
                       }`}
                     >
-                      <div className="flex items-center justify-between text-xs mb-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs mb-1">
                         <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">
                           {u.term}
                         </span>
-                        <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                          {u.count} hits · {u.documentPct.toFixed(1)}% of titles · avg{' '}
-                          {u.avgTitleLength.toFixed(0)} ch
+                        <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-2">
+                          <span>
+                            {u.count} hits · {u.documentPct.toFixed(1)}% · avg{' '}
+                            {u.avgTitleLength.toFixed(0)} ch
+                          </span>
+                          {hasOutcomeData && u.avgOutcome !== null && u.medianOutcome !== null && (
+                            <span className="text-emerald-700 dark:text-emerald-400 font-medium">
+                              med {formatOutcomeCompact(u.medianOutcome)} · avg{' '}
+                              {formatOutcomeCompact(u.avgOutcome)}
+                              {u.outcomeCount !== u.documentCount ? ` (n=${u.outcomeCount})` : ''}
+                            </span>
+                          )}
                         </span>
                       </div>
                       <div className="h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
                         <div
-                          className="h-full rounded-full bg-gradient-to-r from-indigo-600 to-violet-500"
+                          className={`h-full rounded-full bg-gradient-to-r ${barGradient}`}
                           style={{ width: `${pctWidth}%` }}
                         />
                       </div>
@@ -533,6 +691,149 @@ export const KeywordsPage: React.FC<KeywordsPageProps> = ({
         </div>
       </div>
 
+      {/* Keyword Diff vs. Another Dataset */}
+      {comparableTextDatasets.length > 0 && resolvedCompareDataset && keywordDiff && (
+        <section className="surface-card rounded-xl p-6 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800/80">
+            <div>
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100 inline-flex items-center gap-2">
+                <GitCompare className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                Keyword Diff vs. Another Dataset
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Compare title-share % of keywords between{' '}
+                <span className="font-medium text-slate-700 dark:text-slate-200">{dataset.name}</span>{' '}
+                and a second text dataset.
+              </p>
+            </div>
+            <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
+              <span>Compare with:</span>
+              <select
+                value={resolvedCompareDataset.id}
+                onChange={(e) => setCompareDatasetId(e.target.value)}
+                aria-label="Select comparison dataset for keyword diff"
+                className="px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 cursor-pointer"
+              >
+                {comparableTextDatasets.map((ds) => (
+                  <option key={ds.id} value={ds.id}>
+                    {ds.name} ({ds.records.length.toLocaleString()} titles)
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 text-xs">
+            {/* Shared Keywords with Delta */}
+            <div>
+              <h3 className="font-semibold text-slate-800 dark:text-slate-200 mb-2.5">
+                Shared Keywords (Share % Delta)
+              </h3>
+              {keywordDiff.shared.length === 0 ? (
+                <p className="text-slate-500 py-4">
+                  No overlapping keywords found between the top terms of these two datasets.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {keywordDiff.shared.slice(0, 12).map((row) => {
+                    const maxDelta = Math.max(
+                      ...keywordDiff.shared.slice(0, 12).map((r) => Math.abs(r.deltaPct)),
+                      1,
+                    );
+                    const widthPct = Math.max(6, (Math.abs(row.deltaPct) / maxDelta) * 100);
+                    const higherInPrimary = row.deltaPct >= 0;
+                    return (
+                      <button
+                        key={row.term}
+                        type="button"
+                        onClick={() => setSelectedKeyword(row.term)}
+                        className="w-full text-left p-2 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer"
+                      >
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                            {row.term}
+                          </span>
+                          <span
+                            className={`font-mono tabular-nums font-medium ${
+                              higherInPrimary
+                                ? 'text-indigo-600 dark:text-indigo-400'
+                                : 'text-amber-600 dark:text-amber-400'
+                            }`}
+                          >
+                            {higherInPrimary ? '+' : ''}
+                            {row.deltaPct.toFixed(1)} pp
+                          </span>
+                        </div>
+                        <div className="h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                          <div
+                            className={`h-full rounded-full ${
+                              higherInPrimary ? 'bg-indigo-500' : 'bg-amber-500'
+                            }`}
+                            style={{ width: `${widthPct}%` }}
+                          />
+                        </div>
+                        <div className="mt-1 flex items-center justify-between font-mono text-[11px] text-slate-500">
+                          <span>Active: {row.primaryPct.toFixed(1)}%</span>
+                          <span>Compare: {row.secondaryPct.toFixed(1)}%</span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Unique to Active */}
+            <div>
+              <h3 className="font-semibold text-slate-800 dark:text-slate-200 mb-2.5">
+                Unique to Active ({keywordDiff.onlyInPrimary.length})
+              </h3>
+              {keywordDiff.onlyInPrimary.length === 0 ? (
+                <p className="text-slate-500 py-4">Every top keyword also appears in the comparison dataset.</p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {keywordDiff.onlyInPrimary.slice(0, 20).map((item) => (
+                    <button
+                      key={item.term}
+                      type="button"
+                      onClick={() => setSelectedKeyword(item.term)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-indigo-200 dark:border-indigo-900 bg-indigo-50/70 dark:bg-indigo-950/40 text-indigo-800 dark:text-indigo-200 font-mono text-[11px] cursor-pointer hover:border-indigo-400"
+                    >
+                      <span>{item.term}</span>
+                      <span className="text-indigo-500 dark:text-indigo-400">
+                        {item.documentPct.toFixed(0)}%
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Unique to Comparison */}
+            <div>
+              <h3 className="font-semibold text-slate-800 dark:text-slate-200 mb-2.5">
+                Unique to {resolvedCompareDataset.name} ({keywordDiff.onlyInSecondary.length})
+              </h3>
+              {keywordDiff.onlyInSecondary.length === 0 ? (
+                <p className="text-slate-500 py-4">Every top comparison keyword also appears in the active dataset.</p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {keywordDiff.onlyInSecondary.slice(0, 20).map((item) => (
+                    <span
+                      key={item.term}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-slate-700 dark:text-slate-300 font-mono text-[11px]"
+                    >
+                      <span>{item.term}</span>
+                      <span className="text-slate-400">{item.documentPct.toFixed(0)}%</span>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
+
       {/* Matching Titles Preview for Clicked Keyword */}
       {selectedKeyword && (
         <section className="surface-card rounded-xl p-6">
@@ -560,6 +861,11 @@ export const KeywordsPage: React.FC<KeywordsPageProps> = ({
                   {rec.title}
                 </span>
                 <div className="flex items-center gap-3 shrink-0 font-mono tabular-nums">
+                  {rec.views !== undefined && (
+                    <span className="text-emerald-600 dark:text-emerald-400">
+                      {formatOutcomeCompact(rec.views)} {outcomeLabel}
+                    </span>
+                  )}
                   <span className="text-slate-500">{rec.length} ch</span>
                   <button
                     type="button"

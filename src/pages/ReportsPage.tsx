@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Download,
   FileCode2,
@@ -7,6 +7,7 @@ import {
   GitCompare,
   Hash,
   Printer,
+  SlidersHorizontal,
 } from 'lucide-react';
 import {
   DatasetEntry,
@@ -20,6 +21,7 @@ import {
   computeHistogram,
 } from '../lib/titleAnalysis';
 import { analyzeKeywordIntelligence } from '../lib/keywordIntelligence';
+import { analyzeOutcomeCorrelation } from '../lib/outcomeCorrelation';
 import { analyzeReadability, scoreTitleWithConfig } from '../lib/titleScoring';
 import {
   exportHistogramBinsCsv,
@@ -32,7 +34,11 @@ import {
   exportSummaryAndPercentilesCsv,
   exportSummaryStatsCsv,
 } from '../lib/exportUtils';
-import { exportStatisticalPdfReport } from '../lib/pdfReport';
+import {
+  DEFAULT_PDF_SECTIONS,
+  PdfSectionOptions,
+  exportStatisticalPdfReport,
+} from '../lib/pdfReport';
 import { HistogramChart } from '../components/charts/HistogramChart';
 
 interface ReportsPageProps {
@@ -109,7 +115,78 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       .filter((x): x is { dataset: DatasetEntry; stats: FullStats } => x.stats !== null);
   }, [datasets]);
 
+  const [pdfSections, setPdfSections] = useState<PdfSectionOptions>(
+    () => ({ ...DEFAULT_PDF_SECTIONS }),
+  );
+  const [showPdfOptions, setShowPdfOptions] = useState(true);
+
+  const outcomeCorrelation = useMemo(
+    () =>
+      analyzeOutcomeCorrelation(
+        dataset.records,
+        dataset.quality.outcomeColumn || 'views',
+      ),
+    [dataset.records, dataset.quality.outcomeColumn],
+  );
+
   const generatedTimestamp = useMemo(() => new Date().toLocaleString(), []);
+
+  const togglePdfSection = (key: keyof PdfSectionOptions) => {
+    setPdfSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const pdfSectionDefs: Array<{
+    key: keyof PdfSectionOptions;
+    label: string;
+    available: boolean;
+    hint?: string;
+  }> = [
+    { key: 'metadata', label: 'Dataset Metadata', available: true },
+    { key: 'summaryStats', label: 'Descriptive Stats & Outliers', available: true },
+    { key: 'histogramChart', label: 'Histogram & KDE Chart PNG', available: dataset.lengths.length > 0 },
+    { key: 'percentiles', label: 'Percentile Table', available: true },
+    { key: 'bins', label: 'Distribution Bins Table', available: bins.length > 0 },
+    {
+      key: 'outcomeScatterChart',
+      label: 'Outcome Scatter Plot PNG',
+      available: outcomeCorrelation.hasOutcomes,
+      hint: 'Requires views/outcome column',
+    },
+    {
+      key: 'outcomeCorrelation',
+      label: 'Correlation & Bucket Summary',
+      available: outcomeCorrelation.hasOutcomes,
+      hint: 'Requires views/outcome column',
+    },
+    {
+      key: 'keywords',
+      label: 'Keywords & Patterns',
+      available: Boolean(keywordIntel && keywordIntel.unigrams.length > 0),
+      hint: 'Requires text records',
+    },
+    {
+      key: 'variations',
+      label: 'Title Studio Variations',
+      available: scoredVariations.length > 0,
+      hint: 'No saved variations',
+    },
+    {
+      key: 'comparisonMatrix',
+      label: 'Comparison Matrix',
+      available: comparisonEntries.length >= 2,
+      hint: 'Requires 2+ datasets',
+    },
+    {
+      key: 'hypothesisTests',
+      label: 'Welch t & Mann-Whitney U',
+      available: comparisonEntries.length >= 2,
+      hint: 'Requires 2+ datasets',
+    },
+  ];
+
+  const enabledSectionCount = pdfSectionDefs.filter(
+    (s) => s.available && pdfSections[s.key],
+  ).length;
 
   if (!stats) {
     return (
@@ -137,18 +214,30 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
           <div className="flex flex-wrap items-center gap-2 self-start lg:self-auto">
             <button
               type="button"
+              onClick={() => setShowPdfOptions((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              PDF Sections ({enabledSectionCount})
+            </button>
+
+            <button
+              type="button"
+              disabled={enabledSectionCount === 0}
               onClick={() => {
                 const filename = exportStatisticalPdfReport({
                   dataset,
                   stats,
                   bins,
                   keywordIntel,
+                  outcomeCorrelation,
                   scoredVariations,
                   comparisonEntries,
+                  sections: pdfSections,
                 });
                 onNotify('Downloaded PDF Report', filename);
               }}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-600 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-600 disabled:opacity-40 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
             >
               <FileDown className="w-3.5 h-3.5" />
               Download PDF Report
@@ -176,6 +265,74 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Selectable PDF Section Toggles */}
+        {showPdfOptions && (
+          <div className="mt-4 p-4 rounded-lg bg-slate-50/80 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                Choose sections to include in exported PDF ({enabledSectionCount} active)
+              </span>
+              <div className="flex items-center gap-3 text-[11px] font-medium">
+                <button
+                  type="button"
+                  onClick={() => setPdfSections({ ...DEFAULT_PDF_SECTIONS })}
+                  className="text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                >
+                  Select All
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPdfSections({
+                      metadata: true,
+                      summaryStats: true,
+                      histogramChart: true,
+                      percentiles: true,
+                      bins: false,
+                      outcomeCorrelation: false,
+                      outcomeScatterChart: false,
+                      keywords: false,
+                      variations: false,
+                      comparisonMatrix: false,
+                      hypothesisTests: false,
+                    })
+                  }
+                  className="text-slate-600 dark:text-slate-400 hover:underline cursor-pointer"
+                >
+                  Executive Summary Only
+                </button>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2 text-xs">
+              {pdfSectionDefs.map((item) => {
+                const checked = item.available && pdfSections[item.key];
+                return (
+                  <label
+                    key={item.key}
+                    title={!item.available ? item.hint : undefined}
+                    className={`flex items-center gap-2 px-2.5 py-1.5 rounded-md border transition-colors ${
+                      !item.available
+                        ? 'opacity-50 border-slate-200 dark:border-slate-800 text-slate-400 cursor-not-allowed'
+                        : checked
+                          ? 'border-indigo-200 dark:border-indigo-900 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 cursor-pointer'
+                          : 'border-slate-200 dark:border-slate-800 bg-transparent text-slate-600 dark:text-slate-400 cursor-pointer'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={!item.available}
+                      onChange={() => togglePdfSection(item.key)}
+                      className="rounded accent-indigo-600 w-3.5 h-3.5 shrink-0"
+                    />
+                    <span className="truncate">{item.label}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <button

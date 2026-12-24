@@ -1,7 +1,19 @@
-import React, { useState } from 'react';
-import { Monitor, Moon, RotateCcw, Sun, Trash2 } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import {
+  Download,
+  Monitor,
+  Moon,
+  RotateCcw,
+  Sun,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import { AppSettings, DatasetEntry, ThemeMode } from '../types/analysis';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
+import {
+  WorkspaceBackupPayload,
+  validateAndParseWorkspaceBackup,
+} from '../lib/workspaceBackup';
 
 interface SettingsPageProps {
   settings: AppSettings;
@@ -9,9 +21,14 @@ interface SettingsPageProps {
   onResetSettings: () => void;
   datasets: DatasetEntry[];
   customDatasetCount: number;
+  variationCount: number;
+  collectionCount: number;
   historyCount: number;
   onClearCustomDatasets: () => void;
   onClearHistory: () => void;
+  onExportWorkspace: () => void;
+  onRestoreWorkspace: (backup: WorkspaceBackupPayload) => Promise<void>;
+  onNotify: (type: 'success' | 'error' | 'info', title: string, description?: string) => void;
 }
 
 export const SettingsPage: React.FC<SettingsPageProps> = ({
@@ -20,13 +37,35 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onResetSettings,
   datasets,
   customDatasetCount,
+  variationCount,
+  collectionCount,
   historyCount,
   onClearCustomDatasets,
   onClearHistory,
+  onExportWorkspace,
+  onRestoreWorkspace,
+  onNotify,
 }) => {
   const [confirmAction, setConfirmAction] = useState<
-    'reset' | 'datasets' | 'history' | null
+    'reset' | 'datasets' | 'history' | 'restore' | null
   >(null);
+  const [pendingBackup, setPendingBackup] = useState<WorkspaceBackupPayload | null>(null);
+  const backupInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleBackupFileSelected = async (file: File) => {
+    try {
+      const rawText = await file.text();
+      const parsed = validateAndParseWorkspaceBackup(rawText);
+      if (!parsed.ok) {
+        onNotify('error', 'Invalid Backup File', parsed.error);
+        return;
+      }
+      setPendingBackup(parsed.data);
+      setConfirmAction('restore');
+    } catch {
+      onNotify('error', 'Could not read backup file');
+    }
+  };
 
   return (
     <div className="max-w-4xl space-y-6">
@@ -171,6 +210,54 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </div>
         </div>
 
+        {/* Workspace Backup & Restore */}
+        <div className="mt-6 pt-5 border-t border-slate-100 dark:border-slate-800/80 space-y-3">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Workspace Backup &amp; Restore (Local JSON)
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Save all custom datasets ({customDatasetCount}), Title Studio variations (
+              {variationCount}), saved collections ({collectionCount}), history ({historyCount}),
+              stop words, scoring weights, and preferences into a single portable JSON file. Zero
+              login or cloud account required.
+            </p>
+          </div>
+
+          <input
+            ref={backupInputRef}
+            type="file"
+            accept=".json,application/json"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) handleBackupFileSelected(f);
+              e.target.value = '';
+            }}
+            className="hidden"
+            aria-label="Restore workspace backup JSON file"
+          />
+
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={onExportWorkspace}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-600 rounded-lg transition-colors cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export Workspace Backup JSON
+            </button>
+
+            <button
+              type="button"
+              onClick={() => backupInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+              Restore from Backup JSON
+            </button>
+          </div>
+        </div>
+
         {/* Data Management */}
         <div className="mt-6 pt-5 border-t border-slate-100 dark:border-slate-800/80 space-y-3">
           <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
@@ -227,28 +314,38 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       <ConfirmDialog
         open={confirmAction !== null}
         title={
-          confirmAction === 'reset'
-            ? 'Reset workspace preferences?'
-            : confirmAction === 'datasets'
-              ? 'Remove all custom datasets?'
-              : 'Clear title analysis history?'
+          confirmAction === 'restore'
+            ? 'Restore workspace from backup?'
+            : confirmAction === 'reset'
+              ? 'Reset workspace preferences?'
+              : confirmAction === 'datasets'
+                ? 'Remove all custom datasets?'
+                : 'Clear title analysis history?'
         }
         description={
-          confirmAction === 'reset'
-            ? 'Restores theme, default dataset, bin count, and encoding preferences to defaults.'
-            : confirmAction === 'datasets'
-              ? 'Deletes all user-imported and manual datasets from local storage. Built-in datasets remain.'
-              : 'Deletes all saved title analyses from Title Studio history.'
+          confirmAction === 'restore' && pendingBackup
+            ? `Replaces current custom datasets, variations, collections, history, stop words, scoring weights, and preferences with backup exported ${pendingBackup.exportedAt.slice(0, 10)} (${pendingBackup.customDatasets.length} custom datasets, ${pendingBackup.variations.length} variations, ${pendingBackup.collections.length} collections). Built-in datasets remain intact.`
+            : confirmAction === 'reset'
+              ? 'Restores theme, default dataset, bin count, and encoding preferences to defaults.'
+              : confirmAction === 'datasets'
+                ? 'Deletes all user-imported and manual datasets from local storage. Built-in datasets remain.'
+                : 'Deletes all saved title analyses from Title Studio history.'
         }
-        confirmLabel="Confirm"
-        destructive={confirmAction !== 'reset'}
+        confirmLabel={confirmAction === 'restore' ? 'Restore Backup' : 'Confirm'}
+        destructive={confirmAction === 'datasets' || confirmAction === 'history'}
         onConfirm={() => {
-          if (confirmAction === 'reset') onResetSettings();
+          if (confirmAction === 'restore' && pendingBackup) {
+            void onRestoreWorkspace(pendingBackup);
+            setPendingBackup(null);
+          } else if (confirmAction === 'reset') onResetSettings();
           else if (confirmAction === 'datasets') onClearCustomDatasets();
           else if (confirmAction === 'history') onClearHistory();
           setConfirmAction(null);
         }}
-        onCancel={() => setConfirmAction(null)}
+        onCancel={() => {
+          setPendingBackup(null);
+          setConfirmAction(null);
+        }}
       />
     </div>
   );

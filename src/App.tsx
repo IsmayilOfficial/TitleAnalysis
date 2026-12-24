@@ -44,6 +44,10 @@ import {
   removeDatasetFromIdb,
   saveDatasetToIdb,
 } from './lib/indexedDbStorage';
+import {
+  WorkspaceBackupPayload,
+  exportWorkspaceBackupFile,
+} from './lib/workspaceBackup';
 import { Sidebar } from './components/layout/Sidebar';
 import { TopBar } from './components/layout/TopBar';
 import { ToastContainer } from './components/ui/ToastContainer';
@@ -557,6 +561,88 @@ export function App() {
     saveDisabledDefaultStopWords([]);
   }, []);
 
+  const handleExportWorkspaceBackup = useCallback(() => {
+    const filename = exportWorkspaceBackupFile({
+      settings,
+      percentiles,
+      scoringWeights,
+      customStopWords,
+      disabledDefaultStopWords,
+      variations,
+      history,
+      collections,
+      customDatasets,
+    });
+    pushToast(
+      'success',
+      'Exported Workspace Backup JSON',
+      `${filename} (${customDatasets.length} custom datasets, ${variations.length} variations, ${collections.length} collections)`,
+    );
+  }, [
+    settings,
+    percentiles,
+    scoringWeights,
+    customStopWords,
+    disabledDefaultStopWords,
+    variations,
+    history,
+    collections,
+    customDatasets,
+    pushToast,
+  ]);
+
+  const handleRestoreWorkspaceBackup = useCallback(
+    async (backup: WorkspaceBackupPayload) => {
+      // Persist settings, preferences, weights, stop words, variations, history, collections
+      setSettings(backup.settings);
+      saveSettings(backup.settings);
+      setBinCount(backup.settings.defaultBinCount);
+      setShowKde(backup.settings.defaultShowKde);
+      setShowMarkers(backup.settings.defaultShowMarkers);
+
+      setPercentiles(backup.percentiles);
+
+      setScoringWeights(backup.scoringWeights);
+      saveScoringWeights(backup.scoringWeights);
+
+      setCustomStopWords(backup.customStopWords);
+      saveCustomStopWords(backup.customStopWords);
+
+      setDisabledDefaultStopWords(backup.disabledDefaultStopWords);
+      saveDisabledDefaultStopWords(backup.disabledDefaultStopWords);
+
+      setVariations(backup.variations);
+      saveVariations(backup.variations);
+
+      setHistory(backup.history);
+      saveTitleHistory(backup.history);
+
+      setCollections(backup.collections);
+      saveTitleCollections(backup.collections);
+
+      // Replace custom datasets in IndexedDB + fallback localStorage
+      await clearAllDatasetsFromIdb();
+      for (const ds of backup.customDatasets) {
+        await saveDatasetToIdb(ds);
+      }
+      setCustomDatasets(backup.customDatasets);
+      saveCustomDatasets(backup.customDatasets);
+
+      const allAfterRestore = [...builtInDatasets, ...backup.customDatasets];
+      const nextActiveId = allAfterRestore.some((d) => d.id === backup.settings.defaultDatasetId)
+        ? backup.settings.defaultDatasetId
+        : allAfterRestore[0].id;
+      setActiveDatasetId(nextActiveId);
+
+      pushToast(
+        'success',
+        'Workspace Restored from Backup',
+        `${backup.customDatasets.length} custom datasets, ${backup.variations.length} variations, and ${backup.collections.length} collections loaded.`,
+      );
+    },
+    [builtInDatasets, pushToast],
+  );
+
   return (
     <div className="min-h-screen flex bg-[#f7f8fb] dark:bg-[#060913] text-slate-900 dark:text-slate-100">
       <input
@@ -734,9 +820,14 @@ export function App() {
               onResetSettings={handleResetSettings}
               datasets={datasets}
               customDatasetCount={customDatasets.length}
+              variationCount={variations.length}
+              collectionCount={collections.length}
               historyCount={history.length}
               onClearCustomDatasets={handleClearCustomDatasets}
               onClearHistory={handleClearHistory}
+              onExportWorkspace={handleExportWorkspaceBackup}
+              onRestoreWorkspace={handleRestoreWorkspaceBackup}
+              onNotify={pushToast}
             />
           )}
         </main>

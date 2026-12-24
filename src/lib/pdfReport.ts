@@ -10,18 +10,53 @@ import {
   TitleScoreBreakdown,
 } from '../types/analysis';
 import { computeGaussianKde } from './titleAnalysis';
+import {
+  OutcomeCorrelationResult,
+  formatOutcomeCompact,
+} from './outcomeCorrelation';
+import { compareTwoSamples, formatPValue } from './twoSampleTests';
+
+export interface PdfSectionOptions {
+  metadata: boolean;
+  summaryStats: boolean;
+  histogramChart: boolean;
+  percentiles: boolean;
+  bins: boolean;
+  outcomeCorrelation: boolean;
+  outcomeScatterChart: boolean;
+  keywords: boolean;
+  variations: boolean;
+  comparisonMatrix: boolean;
+  hypothesisTests: boolean;
+}
+
+export const DEFAULT_PDF_SECTIONS: PdfSectionOptions = {
+  metadata: true,
+  summaryStats: true,
+  histogramChart: true,
+  percentiles: true,
+  bins: true,
+  outcomeCorrelation: true,
+  outcomeScatterChart: true,
+  keywords: true,
+  variations: true,
+  comparisonMatrix: true,
+  hypothesisTests: true,
+};
 
 export interface PdfReportInput {
   dataset: DatasetEntry;
   stats: FullStats;
   bins: HistogramBin[];
   keywordIntel: KeywordIntelligenceResult | null;
+  outcomeCorrelation?: OutcomeCorrelationResult | null;
   scoredVariations: Array<{
     analysis: SingleTitleAnalysis;
     readability: ReadabilityAnalysis;
     score: TitleScoreBreakdown;
   }>;
   comparisonEntries: Array<{ dataset: DatasetEntry; stats: FullStats }>;
+  sections?: Partial<PdfSectionOptions>;
 }
 
 function sanitizePdfText(input: string): string {
@@ -302,9 +337,205 @@ function renderHistogramKdePngDataUrl(
   return canvas.toDataURL('image/png');
 }
 
+/**
+ * Renders a print-ready high-DPI PNG of the Title Length vs. Outcome scatter plot
+ * with OLS trendline (automatically using log10 scale for skewed outcomes).
+ */
+function renderOutcomeScatterPngDataUrl(
+  result: OutcomeCorrelationResult,
+): { dataUrl: string; usedLogScale: boolean } | null {
+  if (typeof document === 'undefined' || !result.hasOutcomes || result.points.length < 3) {
+    return null;
+  }
+
+  const width = 1200;
+  const height = 470;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, width, height);
+  ctx.strokeStyle = '#e2e8f0';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(1, 1, width - 2, height - 2);
+
+  const positiveValues = result.points.map((p) => p.outcome).filter((v) => v > 0);
+  const minPos = positiveValues.length > 0 ? Math.min(...positiveValues) : 1;
+  const maxVal = Math.max(...result.points.map((p) => p.outcome), 1);
+  const usedLogScale = maxVal / Math.max(1, minPos) >= 20 && result.logRegression !== null;
+
+  const reg = usedLogScale ? result.logRegression : result.linearRegression;
+
+  const margin = { top: 54, right: 34, bottom: 64, left: 102 };
+  const plotW = width - margin.left - margin.right;
+  const plotH = height - margin.top - margin.bottom;
+
+  let xMin = Infinity;
+  let xMax = -Infinity;
+  let yMin = Infinity;
+  let yMax = -Infinity;
+  for (const p of result.points) {
+    if (p.length < xMin) xMin = p.length;
+    if (p.length > xMax) xMax = p.length;
+    const yVal = usedLogScale ? p.logOutcome : p.outcome;
+    if (yVal < yMin) yMin = yVal;
+    if (yVal > yMax) yMax = yVal;
+  }
+  const xPad = Math.max(2, (xMax - xMin) * 0.05);
+  const yPad = Math.max(0.1, (yMax - yMin) * 0.08);
+  const domX0 = Math.max(0, xMin - xPad);
+  const domX1 = xMax + xPad;
+  const domY0 = Math.max(0, yMin - yPad);
+  const domY1 = yMax + yPad;
+
+  const xSpan = Math.max(1, domX1 - domX0);
+  const ySpan = Math.max(1e-6, domY1 - domY0);
+
+  const xScale = (x: number) => margin.left + ((x - domX0) / xSpan) * plotW;
+  const yScale = (y: number) => margin.top + plotH - ((y - domY0) / ySpan) * plotH;
+
+  // Grid & Y-axis ticks
+  ctx.font = '500 17px Helvetica, Arial, sans-serif';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  const ySteps = 4;
+  for (let i = 0; i <= ySteps; i++) {
+    const frac = i / ySteps;
+    const yVal = domY0 + ySpan * frac;
+    const py = yScale(yVal);
+    ctx.beginPath();
+    ctx.strokeStyle = i === 0 ? '#94a3b8' : '#e2e8f0';
+    ctx.lineWidth = i === 0 ? 1.5 : 1;
+    if (i > 0) ctx.setLineDash([5, 5]);
+    else ctx.setLineDash([]);
+    ctx.moveTo(margin.left, py);
+    ctx.lineTo(width - margin.right, py);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const labelVal = usedLogScale ? Math.max(0, Math.pow(10, yVal) - 1) : yVal;
+    ctx.fillStyle = '#64748b';
+    ctx.fillText(formatOutcomeCompact(labelVal), margin.left - 12, py);
+  }
+
+  // Sample down display points if massive while keeping regression exact over all N
+  const maxPlotPoints = 1400;
+  const stride = Math.max(1, Math.ceil(result.points.length / maxPlotPoints));
+  ctx.fillStyle = 'rgba(16, 185, 129, 0.52)';
+  ctx.strokeStyle = 'rgba(5, 150, 105, 0.8)';
+  ctx.lineWidth = 1;
+  for (let i = 0; i < result.points.length; i += stride) {
+    const pt = result.points[i];
+    const px = xScale(pt.length);
+    const py = yScale(usedLogScale ? pt.logOutcome : pt.outcome);
+    ctx.beginPath();
+    ctx.arc(px, py, result.points.length > 400 ? 4 : 6, 0, Math.PI * 2);
+    ctx.fill();
+    if (result.points.length <= 250) ctx.stroke();
+  }
+
+  // OLS Trendline
+  if (reg) {
+    const tx0 = xScale(reg.xMin);
+    const ty0 = yScale(reg.intercept + reg.slope * reg.xMin);
+    const tx1 = xScale(reg.xMax);
+    const ty1 = yScale(reg.intercept + reg.slope * reg.xMax);
+    ctx.save();
+    ctx.beginPath();
+    ctx.strokeStyle = '#4f46e5';
+    ctx.lineWidth = 3.5;
+    ctx.setLineDash([8, 5]);
+    ctx.moveTo(tx0, Math.max(margin.top, Math.min(margin.top + plotH, ty0)));
+    ctx.lineTo(tx1, Math.max(margin.top, Math.min(margin.top + plotH, ty1)));
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // X-axis ticks
+  ctx.font = '500 17px Helvetica, Arial, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = '#64748b';
+  const xTicks = 6;
+  for (let i = 0; i <= xTicks; i++) {
+    const val = domX0 + (xSpan * i) / xTicks;
+    ctx.fillText(String(Math.round(val)), xScale(val), margin.top + plotH + 10);
+  }
+
+  // Axis Labels
+  ctx.font = 'bold 18px Helvetica, Arial, sans-serif';
+  ctx.fillStyle = '#334155';
+  ctx.textAlign = 'center';
+  ctx.fillText('Title Length (characters)', margin.left + plotW / 2, height - 26);
+
+  ctx.save();
+  ctx.translate(28, margin.top + plotH / 2);
+  ctx.rotate(-Math.PI / 2);
+  ctx.textAlign = 'center';
+  ctx.fillText(
+    sanitizePdfText(
+      usedLogScale ? `${result.outcomeLabel} (log10 scale)` : result.outcomeLabel,
+    ),
+    0,
+    0,
+  );
+  ctx.restore();
+
+  // Header & Legend
+  ctx.font = '600 17px Helvetica, Arial, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#1e293b';
+  const r2Text = reg ? ` · R² = ${reg.rSquared.toFixed(3)}` : '';
+  ctx.fillText(
+    sanitizePdfText(
+      `Title Length vs. ${result.outcomeLabel} (${usedLogScale ? 'Log10' : 'Linear'} scale, n=${result.validCount.toLocaleString()})${r2Text}`,
+    ),
+    margin.left,
+    24,
+  );
+
+  let lx = width - margin.right - 270;
+  ctx.font = '500 16px Helvetica, Arial, sans-serif';
+  ctx.fillStyle = 'rgba(16, 185, 129, 0.72)';
+  ctx.beginPath();
+  ctx.arc(lx, 24, 6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#475569';
+  ctx.fillText('Observed', lx + 12, 24);
+  lx += 115;
+  ctx.beginPath();
+  ctx.strokeStyle = '#4f46e5';
+  ctx.lineWidth = 3;
+  ctx.setLineDash([6, 4]);
+  ctx.moveTo(lx, 24);
+  ctx.lineTo(lx + 24, 24);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = '#475569';
+  ctx.fillText('OLS Trend', lx + 30, 24);
+
+  return { dataUrl: canvas.toDataURL('image/png'), usedLogScale };
+}
+
 export function buildStatisticalPdfDocument(input: PdfReportInput): jsPDF {
-  const { dataset, stats, bins, keywordIntel, scoredVariations, comparisonEntries } =
-    input;
+  const {
+    dataset,
+    stats,
+    bins,
+    keywordIntel,
+    outcomeCorrelation,
+    scoredVariations,
+    comparisonEntries,
+  } = input;
+
+  const sections: PdfSectionOptions = {
+    ...DEFAULT_PDF_SECTIONS,
+    ...(input.sections ?? {}),
+  };
 
   const doc = new jsPDF({
     orientation: 'portrait',
@@ -368,204 +599,223 @@ export function buildStatisticalPdfDocument(input: PdfReportInput): jsPDF {
 
   y += 23;
 
+  let sectionNum = 1;
+
   // 1. Active Dataset Metadata & Data Quality Table
-  y = drawSectionHeading(doc, '1. Active Dataset Metadata & Provenance', y);
-  const q = dataset.quality;
-  const metadataRows: Array<[string, string, string, string]> = [
-    [
-      'Dataset Name',
-      sanitizePdfText(dataset.name),
-      'Dataset ID',
-      sanitizePdfText(dataset.id),
-    ],
-    [
-      'Provenance',
-      sanitizePdfText(formatProvenance(dataset.provenance)),
-      'Storage Backend',
-      sanitizePdfText(dataset.storageBackend ?? (dataset.isBuiltIn ? 'builtin' : 'localstorage')),
-    ],
-    [
-      'Created At',
-      sanitizePdfText(formatDateDisplay(dataset.createdAt)),
-      'Last Updated',
-      sanitizePdfText(formatDateDisplay(dataset.updatedAt)),
-    ],
-    [
-      'Valid Observations',
-      `${q.validCount.toLocaleString()} (of ${q.totalRowsDetected.toLocaleString()} detected)`,
-      'Unique Titles',
-      `${q.uniqueTitleCount.toLocaleString()} (${q.duplicateCount.toLocaleString()} duplicates)`,
-    ],
-    [
-      'Title Column',
-      sanitizePdfText(q.titleColumn ?? 'title'),
-      'CSV Delimiter / Encoding',
-      `${sanitizePdfText(q.delimiter ?? ',')} / ${sanitizePdfText(q.encoding ?? 'utf-8')}`,
-    ],
-    [
-      'Date Column',
-      q.dateColumn
-        ? sanitizePdfText(`${q.dateColumn} (${(q.datedRowCount ?? 0).toLocaleString()} dated)`)
-        : 'Not mapped',
-      'Outcome Column',
-      q.outcomeColumn
-        ? sanitizePdfText(`${q.outcomeColumn} (${(q.outcomeRowCount ?? 0).toLocaleString()} values)`)
-        : 'Not mapped',
-    ],
-    [
-      'Empty / Invalid Rows',
-      `${q.emptyRows.toLocaleString()} empty / ${q.invalidRows.toLocaleString()} invalid`,
-      'Row Cap Truncation',
-      q.truncated ? `Truncated at ${q.maxRowLimit.toLocaleString()} rows` : 'Complete (not truncated)',
-    ],
-  ];
-
-  autoTable(doc, {
-    startY: y,
-    margin: { left: 14, right: 14 },
-    head: [['Metadata Field', 'Value', 'Quality Metric', 'Value']],
-    body: metadataRows,
-    theme: 'grid',
-    styles: {
-      fontSize: 8,
-      cellPadding: 2.3,
-      textColor: [30, 41, 59],
-      lineColor: [226, 232, 240],
-      lineWidth: 0.2,
-    },
-    headStyles: {
-      fillColor: [241, 245, 249],
-      textColor: [51, 65, 85],
-      fontStyle: 'bold',
-    },
-    columnStyles: {
-      0: { fontStyle: 'bold', cellWidth: 34 },
-      1: { cellWidth: 57 },
-      2: { fontStyle: 'bold', cellWidth: 36 },
-      3: { cellWidth: 55 },
-    },
-  });
-
-  y = getLastTableY(doc, y + 40) + 4;
-  if (dataset.description) {
-    doc.setFont('helvetica', 'italic');
-    doc.setFontSize(8);
-    doc.setTextColor(71, 85, 105);
-    const wrapped = doc.splitTextToSize(
-      sanitizePdfText(`Description: ${dataset.description}`),
-      182,
+  if (sections.metadata) {
+    y = drawSectionHeading(
+      doc,
+      `${sectionNum}. Active Dataset Metadata & Provenance`,
+      y,
     );
-    y = ensureRoom(doc, y, wrapped.length * 4 + 4);
-    doc.text(wrapped, 14, y);
-    y += wrapped.length * 4 + 5;
-  } else {
-    y += 4;
-  }
-
-  // 2. Descriptive Statistics & Outlier Summary Table
-  y = drawSectionHeading(doc, '2. Descriptive Statistics & Tukey Outlier Fences', y);
-  const modeDisplay =
-    stats.modes.length > 0
-      ? `${stats.modes.slice(0, 6).join(', ')}${stats.modes.length > 6 ? '...' : ''} (freq: ${stats.modeFrequency.toLocaleString()})`
-      : 'None (all values unique)';
-
-  const summaryRows: Array<[string, string, string]> = [
-    ['Observation Count (N)', stats.count.toLocaleString(), 'Total non-empty titles analyzed'],
-    ['Mean Length', `${stats.mean.toFixed(4)} chars`, 'Arithmetic average code-point length'],
-    ['Median Length (P50)', `${stats.median.toFixed(2)} chars`, 'Middle value (50th percentile)'],
-    ['Mode(s)', sanitizePdfText(modeDisplay), 'Most frequent integer title length(s)'],
-    ['Sample Standard Deviation', `${stats.std.toFixed(4)} chars`, 'Dispersion with Bessel correction (ddof = 1)'],
-    ['Sample Variance', stats.variance.toFixed(4), 'Squared sample standard deviation'],
-    ['Minimum / Maximum', `${stats.min} / ${stats.max} chars`, `Full span range: ${stats.range} chars`],
-    ['First Quartile (Q1 / P25)', `${stats.q1.toFixed(2)} chars`, '25% of titles are at or below this length'],
-    ['Third Quartile (Q3 / P75)', `${stats.q3.toFixed(2)} chars`, '75% of titles are at or below this length'],
-    ['Interquartile Range (IQR)', `${stats.iqr.toFixed(2)} chars`, 'Middle 50% spread (Q3 - Q1)'],
-    [
-      'Sample Skewness (G1)',
-      stats.skewness !== null ? stats.skewness.toFixed(4) : 'N/A (N < 3 or zero variance)',
-      'Adjusted Fisher-Pearson asymmetry measure',
-    ],
-    [
-      'Tukey Outlier Fences (1.5xIQR)',
-      `[${stats.outliers.lowerFence.toFixed(2)}, ${stats.outliers.upperFence.toFixed(2)}]`,
-      `${stats.outliers.totalOutlierCount.toLocaleString()} outliers (${stats.outliers.outlierPercentage.toFixed(2)}%: ${stats.outliers.lowerOutlierCount} low, ${stats.outliers.upperOutlierCount} high)`,
-    ],
-  ];
-
-  autoTable(doc, {
-    startY: y,
-    margin: { left: 14, right: 14 },
-    head: [['Statistic', 'Computed Value', 'Statistical Interpretation']],
-    body: summaryRows,
-    theme: 'striped',
-    styles: {
-      fontSize: 8,
-      cellPadding: 2.3,
-      textColor: [30, 41, 59],
-    },
-    headStyles: {
-      fillColor: [79, 70, 229],
-      textColor: [255, 255, 255],
-      fontStyle: 'bold',
-    },
-    columnStyles: {
-      0: { fontStyle: 'bold', cellWidth: 50 },
-      1: { cellWidth: 46 },
-      2: { cellWidth: 86 },
-    },
-  });
-
-  y = getLastTableY(doc, y + 60) + 8;
-
-  // 3. Embedded Histogram & Gaussian KDE Distribution Chart
-  const chartDataUrl = renderHistogramKdePngDataUrl(dataset.lengths, bins, stats);
-  let sectionNum = 3;
-  if (chartDataUrl) {
-    y = ensureRoom(doc, y, 86);
-    y = drawSectionHeading(doc, `${sectionNum}. Title Length Distribution & KDE Chart`, y);
     sectionNum++;
-    doc.addImage(chartDataUrl, 'PNG', 14, y, 182, 71.3);
-    y += 78;
+    const q = dataset.quality;
+    const metadataRows: Array<[string, string, string, string]> = [
+      [
+        'Dataset Name',
+        sanitizePdfText(dataset.name),
+        'Dataset ID',
+        sanitizePdfText(dataset.id),
+      ],
+      [
+        'Provenance',
+        sanitizePdfText(formatProvenance(dataset.provenance)),
+        'Storage Backend',
+        sanitizePdfText(dataset.storageBackend ?? (dataset.isBuiltIn ? 'builtin' : 'localstorage')),
+      ],
+      [
+        'Created At',
+        sanitizePdfText(formatDateDisplay(dataset.createdAt)),
+        'Last Updated',
+        sanitizePdfText(formatDateDisplay(dataset.updatedAt)),
+      ],
+      [
+        'Valid Observations',
+        `${q.validCount.toLocaleString()} (of ${q.totalRowsDetected.toLocaleString()} detected)`,
+        'Unique Titles',
+        `${q.uniqueTitleCount.toLocaleString()} (${q.duplicateCount.toLocaleString()} duplicates)`,
+      ],
+      [
+        'Title Column',
+        sanitizePdfText(q.titleColumn ?? 'title'),
+        'CSV Delimiter / Encoding',
+        `${sanitizePdfText(q.delimiter ?? ',')} / ${sanitizePdfText(q.encoding ?? 'utf-8')}`,
+      ],
+      [
+        'Date Column',
+        q.dateColumn
+          ? sanitizePdfText(`${q.dateColumn} (${(q.datedRowCount ?? 0).toLocaleString()} dated)`)
+          : 'Not mapped',
+        'Outcome Column',
+        q.outcomeColumn
+          ? sanitizePdfText(`${q.outcomeColumn} (${(q.outcomeRowCount ?? 0).toLocaleString()} values)`)
+          : 'Not mapped',
+      ],
+      [
+        'Empty / Invalid Rows',
+        `${q.emptyRows.toLocaleString()} empty / ${q.invalidRows.toLocaleString()} invalid`,
+        'Row Cap Truncation',
+        q.truncated ? `Truncated at ${q.maxRowLimit.toLocaleString()} rows` : 'Complete (not truncated)',
+      ],
+    ];
+
+    autoTable(doc, {
+      startY: y,
+      margin: { left: 14, right: 14 },
+      head: [['Metadata Field', 'Value', 'Quality Metric', 'Value']],
+      body: metadataRows,
+      theme: 'grid',
+      styles: {
+        fontSize: 8,
+        cellPadding: 2.3,
+        textColor: [30, 41, 59],
+        lineColor: [226, 232, 240],
+        lineWidth: 0.2,
+      },
+      headStyles: {
+        fillColor: [241, 245, 249],
+        textColor: [51, 65, 85],
+        fontStyle: 'bold',
+      },
+      columnStyles: {
+        0: { fontStyle: 'bold', cellWidth: 34 },
+        1: { cellWidth: 57 },
+        2: { fontStyle: 'bold', cellWidth: 36 },
+        3: { cellWidth: 55 },
+      },
+    });
+
+    y = getLastTableY(doc, y + 40) + 4;
+    if (dataset.description) {
+      doc.setFont('helvetica', 'italic');
+      doc.setFontSize(8);
+      doc.setTextColor(71, 85, 105);
+      const wrapped = doc.splitTextToSize(
+        sanitizePdfText(`Description: ${dataset.description}`),
+        182,
+      );
+      y = ensureRoom(doc, y, wrapped.length * 4 + 4);
+      doc.text(wrapped, 14, y);
+      y += wrapped.length * 4 + 5;
+    } else {
+      y += 4;
+    }
   }
 
-  // 4. Percentile Breakdown Table
-  y = drawSectionHeading(doc, `${sectionNum}. Percentile Distribution Table`, y);
-  sectionNum++;
-  const percentileRows = stats.percentiles.map((p) => [
-    p.label,
-    `${(p.percentile * 100).toFixed(0)}%`,
-    `${p.value.toFixed(2)} chars`,
-    `${(p.percentile * 100).toFixed(0)}% of titles in the dataset are ${p.value.toFixed(1)} characters or shorter`,
-  ]);
+  // Descriptive Statistics & Outlier Summary Table
+  if (sections.summaryStats) {
+    y = drawSectionHeading(
+      doc,
+      `${sectionNum}. Descriptive Statistics & Tukey Outlier Fences`,
+      y,
+    );
+    sectionNum++;
+    const modeDisplay =
+      stats.modes.length > 0
+        ? `${stats.modes.slice(0, 6).join(', ')}${stats.modes.length > 6 ? '...' : ''} (freq: ${stats.modeFrequency.toLocaleString()})`
+        : 'None (all values unique)';
 
-  autoTable(doc, {
-    startY: y,
-    margin: { left: 14, right: 14 },
-    head: [['Label', 'Quantile', 'Character Length', 'Meaning']],
-    body: percentileRows,
-    theme: 'striped',
-    styles: {
-      fontSize: 8,
-      cellPadding: 2.2,
-      textColor: [30, 41, 59],
-    },
-    headStyles: {
-      fillColor: [51, 65, 85],
-      textColor: [255, 255, 255],
-      fontStyle: 'bold',
-    },
-    columnStyles: {
-      0: { fontStyle: 'bold', cellWidth: 22 },
-      1: { cellWidth: 22 },
-      2: { cellWidth: 34 },
-      3: { cellWidth: 104 },
-    },
-  });
+    const summaryRows: Array<[string, string, string]> = [
+      ['Observation Count (N)', stats.count.toLocaleString(), 'Total non-empty titles analyzed'],
+      ['Mean Length', `${stats.mean.toFixed(4)} chars`, 'Arithmetic average code-point length'],
+      ['Median Length (P50)', `${stats.median.toFixed(2)} chars`, 'Middle value (50th percentile)'],
+      ['Mode(s)', sanitizePdfText(modeDisplay), 'Most frequent integer title length(s)'],
+      ['Sample Standard Deviation', `${stats.std.toFixed(4)} chars`, 'Dispersion with Bessel correction (ddof = 1)'],
+      ['Sample Variance', stats.variance.toFixed(4), 'Squared sample standard deviation'],
+      ['Minimum / Maximum', `${stats.min} / ${stats.max} chars`, `Full span range: ${stats.range} chars`],
+      ['First Quartile (Q1 / P25)', `${stats.q1.toFixed(2)} chars`, '25% of titles are at or below this length'],
+      ['Third Quartile (Q3 / P75)', `${stats.q3.toFixed(2)} chars`, '75% of titles are at or below this length'],
+      ['Interquartile Range (IQR)', `${stats.iqr.toFixed(2)} chars`, 'Middle 50% spread (Q3 - Q1)'],
+      [
+        'Sample Skewness (G1)',
+        stats.skewness !== null ? stats.skewness.toFixed(4) : 'N/A (N < 3 or zero variance)',
+        'Adjusted Fisher-Pearson asymmetry measure',
+      ],
+      [
+        'Tukey Outlier Fences (1.5xIQR)',
+        `[${stats.outliers.lowerFence.toFixed(2)}, ${stats.outliers.upperFence.toFixed(2)}]`,
+        `${stats.outliers.totalOutlierCount.toLocaleString()} outliers (${stats.outliers.outlierPercentage.toFixed(2)}%: ${stats.outliers.lowerOutlierCount} low, ${stats.outliers.upperOutlierCount} high)`,
+      ],
+    ];
 
-  y = getLastTableY(doc, y + 40) + 8;
+    autoTable(doc, {
+      startY: y,
+      margin: { left: 14, right: 14 },
+      head: [['Statistic', 'Computed Value', 'Statistical Interpretation']],
+      body: summaryRows,
+      theme: 'striped',
+      styles: {
+        fontSize: 8,
+        cellPadding: 2.3,
+        textColor: [30, 41, 59],
+      },
+      headStyles: {
+        fillColor: [79, 70, 229],
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+      },
+      columnStyles: {
+        0: { fontStyle: 'bold', cellWidth: 50 },
+        1: { cellWidth: 46 },
+        2: { cellWidth: 86 },
+      },
+    });
+
+    y = getLastTableY(doc, y + 60) + 8;
+  }
+
+  // Embedded Histogram & Gaussian KDE Distribution Chart
+  if (sections.histogramChart) {
+    const chartDataUrl = renderHistogramKdePngDataUrl(dataset.lengths, bins, stats);
+    if (chartDataUrl) {
+      y = ensureRoom(doc, y, 86);
+      y = drawSectionHeading(doc, `${sectionNum}. Title Length Distribution & KDE Chart`, y);
+      sectionNum++;
+      doc.addImage(chartDataUrl, 'PNG', 14, y, 182, 71.3);
+      y += 78;
+    }
+  }
+
+  // Percentile Breakdown Table
+  if (sections.percentiles) {
+    y = drawSectionHeading(doc, `${sectionNum}. Percentile Distribution Table`, y);
+    sectionNum++;
+    const percentileRows = stats.percentiles.map((p) => [
+      p.label,
+      `${(p.percentile * 100).toFixed(0)}%`,
+      `${p.value.toFixed(2)} chars`,
+      `${(p.percentile * 100).toFixed(0)}% of titles in the dataset are ${p.value.toFixed(1)} characters or shorter`,
+    ]);
+
+    autoTable(doc, {
+      startY: y,
+      margin: { left: 14, right: 14 },
+      head: [['Label', 'Quantile', 'Character Length', 'Meaning']],
+      body: percentileRows,
+      theme: 'striped',
+      styles: {
+        fontSize: 8,
+        cellPadding: 2.2,
+        textColor: [30, 41, 59],
+      },
+      headStyles: {
+        fillColor: [51, 65, 85],
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+      },
+      columnStyles: {
+        0: { fontStyle: 'bold', cellWidth: 22 },
+        1: { cellWidth: 22 },
+        2: { cellWidth: 34 },
+        3: { cellWidth: 104 },
+      },
+    });
+
+    y = getLastTableY(doc, y + 40) + 8;
+  }
 
   // Histogram Distribution Bins Table
-  if (bins.length > 0) {
+  if (sections.bins && bins.length > 0) {
     y = drawSectionHeading(
       doc,
       `${sectionNum}. Histogram Length Distribution (${bins.length} Bins)`,
@@ -601,8 +851,122 @@ export function buildStatisticalPdfDocument(input: PdfReportInput): jsPDF {
     y = getLastTableY(doc, y + 40) + 8;
   }
 
-  // 5. Keyword Intelligence & Structural Patterns (if real text records exist)
-  if (keywordIntel && keywordIntel.unigrams.length > 0) {
+  // Outcome Scatter Plot PNG (when outcome data exists)
+  if (sections.outcomeScatterChart && outcomeCorrelation?.hasOutcomes) {
+    const scatter = renderOutcomeScatterPngDataUrl(outcomeCorrelation);
+    if (scatter) {
+      y = ensureRoom(doc, y, 86);
+      y = drawSectionHeading(
+        doc,
+        `${sectionNum}. Title Length vs. ${outcomeCorrelation.outcomeLabel} Scatter Plot`,
+        y,
+      );
+      sectionNum++;
+      doc.addImage(scatter.dataUrl, 'PNG', 14, y, 182, 71.3);
+      y += 78;
+    }
+  }
+
+  // Outcome Correlation Summary Table & Length Buckets
+  if (sections.outcomeCorrelation && outcomeCorrelation?.hasOutcomes) {
+    y = drawSectionHeading(
+      doc,
+      `${sectionNum}. Outcome Correlation Summary (${outcomeCorrelation.outcomeLabel}, n=${outcomeCorrelation.validCount.toLocaleString()})`,
+      y,
+    );
+    sectionNum++;
+
+    const corrRows: Array<[string, string, string, string, string, string]> = [];
+    if (outcomeCorrelation.pearson) {
+      const p = outcomeCorrelation.pearson;
+      corrRows.push([
+        'Pearson r (Linear)',
+        `${p.coefficient >= 0 ? '+' : ''}${p.coefficient.toFixed(4)}`,
+        p.tStatistic.toFixed(3),
+        String(p.df),
+        formatPValue(p.pValue),
+        `${p.strength}${outcomeCorrelation.linearRegression ? ` (R2=${outcomeCorrelation.linearRegression.rSquared.toFixed(3)})` : ''}`,
+      ]);
+    }
+    if (outcomeCorrelation.pearsonLog) {
+      const p = outcomeCorrelation.pearsonLog;
+      corrRows.push([
+        'Pearson r (Log10)',
+        `${p.coefficient >= 0 ? '+' : ''}${p.coefficient.toFixed(4)}`,
+        p.tStatistic.toFixed(3),
+        String(p.df),
+        formatPValue(p.pValue),
+        `${p.strength}${outcomeCorrelation.logRegression ? ` (R2=${outcomeCorrelation.logRegression.rSquared.toFixed(3)})` : ''}`,
+      ]);
+    }
+    if (outcomeCorrelation.spearman) {
+      const s = outcomeCorrelation.spearman;
+      corrRows.push([
+        'Spearman rho (Rank)',
+        `${s.coefficient >= 0 ? '+' : ''}${s.coefficient.toFixed(4)}`,
+        s.tStatistic.toFixed(3),
+        String(s.df),
+        formatPValue(s.pValue),
+        s.strength,
+      ]);
+    }
+
+    autoTable(doc, {
+      startY: y,
+      margin: { left: 14, right: 14 },
+      head: [['Correlation Metric', 'Coeff.', 't-Stat', 'df', 'p-value', 'Strength / Fit']],
+      body: corrRows,
+      theme: 'striped',
+      styles: { fontSize: 7.8, cellPadding: 2.2, textColor: [30, 41, 59] },
+      headStyles: {
+        fillColor: [5, 150, 105],
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+      },
+    });
+
+    y = getLastTableY(doc, y + 30) + 5;
+
+    if (outcomeCorrelation.buckets.length > 0) {
+      const bucketRows = outcomeCorrelation.buckets.map((b) => [
+        sanitizePdfText(b.label),
+        b.count.toLocaleString(),
+        formatOutcomeCompact(b.meanOutcome),
+        formatOutcomeCompact(b.medianOutcome),
+        `${formatOutcomeCompact(b.q1Outcome)} - ${formatOutcomeCompact(b.q3Outcome)}`,
+      ]);
+
+      autoTable(doc, {
+        startY: y,
+        margin: { left: 14, right: 14 },
+        head: [['Length Band', 'Titles (n)', `Mean ${outcomeCorrelation.outcomeLabel}`, `Median ${outcomeCorrelation.outcomeLabel}`, 'IQR (Q1 - Q3)']],
+        body: bucketRows,
+        theme: 'striped',
+        styles: { fontSize: 7.8, cellPadding: 2, textColor: [30, 41, 59] },
+        headStyles: {
+          fillColor: [51, 65, 85],
+          textColor: [255, 255, 255],
+          fontStyle: 'bold',
+        },
+      });
+
+      y = getLastTableY(doc, y + 25) + 4;
+    }
+
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(7.6);
+    doc.setTextColor(71, 85, 105);
+    const wrappedInterp = doc.splitTextToSize(
+      sanitizePdfText(outcomeCorrelation.interpretation),
+      182,
+    );
+    y = ensureRoom(doc, y, wrappedInterp.length * 3.8 + 4);
+    doc.text(wrappedInterp, 14, y);
+    y += wrappedInterp.length * 3.8 + 6;
+  }
+
+  // Keyword Intelligence & Structural Patterns (if real text records exist)
+  if (sections.keywords && keywordIntel && keywordIntel.unigrams.length > 0) {
     y = drawSectionHeading(
       doc,
       `${sectionNum}. Keyword & Structural Pattern Summary`,
@@ -610,18 +974,30 @@ export function buildStatisticalPdfDocument(input: PdfReportInput): jsPDF {
     );
     sectionNum++;
 
-    const topKwRows = keywordIntel.unigrams.slice(0, 12).map((u) => [
-      sanitizePdfText(u.term),
-      u.count.toLocaleString(),
-      u.documentCount.toLocaleString(),
-      `${u.documentPct.toFixed(1)}%`,
-      `${u.avgTitleLength.toFixed(1)} ch`,
-    ]);
+    const hasKwOutcomes = keywordIntel.unigrams.some((u) => u.outcomeCount > 0);
+    const topKwRows = keywordIntel.unigrams.slice(0, 12).map((u) => {
+      const base = [
+        sanitizePdfText(u.term),
+        u.count.toLocaleString(),
+        u.documentCount.toLocaleString(),
+        `${u.documentPct.toFixed(1)}%`,
+        `${u.avgTitleLength.toFixed(1)} ch`,
+      ];
+      if (hasKwOutcomes) {
+        base.push(u.avgOutcome !== null ? formatOutcomeCompact(u.avgOutcome) : '-');
+        base.push(u.medianOutcome !== null ? formatOutcomeCompact(u.medianOutcome) : '-');
+      }
+      return base;
+    });
 
     autoTable(doc, {
       startY: y,
       margin: { left: 14, right: 14 },
-      head: [['Keyword', 'Occurrences', 'Titles With Term', 'Title Share', 'Mean Length']],
+      head: [
+        hasKwOutcomes
+          ? ['Keyword', 'Hits', 'Titles', 'Share', 'Mean Len', 'Avg Out.', 'Med Out.']
+          : ['Keyword', 'Occurrences', 'Titles With Term', 'Title Share', 'Mean Length'],
+      ],
       body: topKwRows,
       theme: 'striped',
       styles: { fontSize: 7.8, cellPadding: 2, textColor: [30, 41, 59] },
@@ -661,8 +1037,8 @@ export function buildStatisticalPdfDocument(input: PdfReportInput): jsPDF {
     }
   }
 
-  // 6. Scored Title Variations (if any exist)
-  if (scoredVariations.length > 0) {
+  // Scored Title Variations (if any exist)
+  if (sections.variations && scoredVariations.length > 0) {
     y = drawSectionHeading(
       doc,
       `${sectionNum}. Title Studio Scored Variations (${scoredVariations.length})`,
@@ -699,13 +1075,14 @@ export function buildStatisticalPdfDocument(input: PdfReportInput): jsPDF {
     y = getLastTableY(doc, y + 30) + 8;
   }
 
-  // 7. Multi-Dataset Comparison Summary (when 2+ datasets exist)
-  if (comparisonEntries.length >= 2) {
+  // Multi-Dataset Comparison Summary (when 2+ datasets exist)
+  if (sections.comparisonMatrix && comparisonEntries.length >= 2) {
     y = drawSectionHeading(
       doc,
       `${sectionNum}. Saved Datasets Comparison Matrix`,
       y,
     );
+    sectionNum++;
 
     const compRows = comparisonEntries.map(({ dataset: ds, stats: st }) => [
       sanitizePdfText(ds.name),
@@ -733,6 +1110,81 @@ export function buildStatisticalPdfDocument(input: PdfReportInput): jsPDF {
     });
 
     y = getLastTableY(doc, y + 30) + 8;
+  }
+
+  // Two-Sample Hypothesis Testing & Effect Sizes (Welch's t-test & Mann-Whitney U)
+  if (sections.hypothesisTests && comparisonEntries.length >= 2) {
+    const others = comparisonEntries.filter((e) => e.dataset.id !== dataset.id);
+    const pairs =
+      others.length > 0
+        ? others.map((o) => ({ ref: dataset, target: o.dataset }))
+        : [{ ref: comparisonEntries[0].dataset, target: comparisonEntries[1].dataset }];
+
+    const testRows = pairs
+      .map(({ ref, target }) => {
+        const res = compareTwoSamples(ref.name, ref.lengths, target.name, target.lengths);
+        if (!res.welch || !res.mannWhitney) return null;
+        return [
+          sanitizePdfText(`${target.name} vs ${ref.name}`),
+          `${res.welch.tStatistic.toFixed(2)} (df=${res.welch.df.toFixed(1)})`,
+          formatPValue(res.welch.pValue),
+          `[${res.welch.ci95Low.toFixed(1)}, ${res.welch.ci95High.toFixed(1)}]`,
+          `${res.mannWhitney.uStatistic.toLocaleString()} (z=${res.mannWhitney.zScore.toFixed(2)}, p=${formatPValue(res.mannWhitney.pValue)})`,
+          `${res.welch.cohensD.toFixed(2)} / ${res.welch.hedgesG.toFixed(2)}`,
+          `${res.mannWhitney.rankBiserialR >= 0 ? '+' : ''}${res.mannWhitney.rankBiserialR.toFixed(2)}`,
+          res.welch.magnitude,
+        ];
+      })
+      .filter((r): r is string[] => r !== null);
+
+    if (testRows.length > 0) {
+      y = drawSectionHeading(
+        doc,
+        `${sectionNum}. Hypothesis Testing & Effect Sizes (Welch t & Mann-Whitney U)`,
+        y,
+      );
+      sectionNum++;
+
+      autoTable(doc, {
+        startY: y,
+        margin: { left: 14, right: 14 },
+        head: [
+          [
+            'Comparison Pair',
+            'Welch t (df)',
+            'Welch p',
+            '95% CI Diff',
+            'Mann-Whitney U',
+            'd / g',
+            'Rank r',
+            'Effect',
+          ],
+        ],
+        body: testRows,
+        theme: 'striped',
+        styles: { fontSize: 6.9, cellPadding: 1.9, textColor: [30, 41, 59] },
+        headStyles: {
+          fillColor: [79, 70, 229],
+          textColor: [255, 255, 255],
+          fontStyle: 'bold',
+        },
+        columnStyles: {
+          0: { cellWidth: 38 },
+        },
+      });
+
+      y = getLastTableY(doc, y + 25) + 4;
+      doc.setFont('helvetica', 'italic');
+      doc.setFontSize(7.4);
+      doc.setTextColor(71, 85, 105);
+      const note = doc.splitTextToSize(
+        'Note: With large sample sizes, tiny differences can produce p < 0.05 even when practical effect size (Cohen d / Hedges g / rank-biserial r) is negligible.',
+        182,
+      );
+      y = ensureRoom(doc, y, note.length * 3.6 + 4);
+      doc.text(note, 14, y);
+      y += note.length * 3.6 + 6;
+    }
   }
 
   // Methodology & Caveat Box
