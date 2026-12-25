@@ -3,7 +3,8 @@ import { Activity, Calendar, Download, Search, TrendingUp } from 'lucide-react';
 import { DatasetEntry, FullStats, PageId } from '../types/analysis';
 import { computeFullStats } from '../lib/titleAnalysis';
 import { analyzeTrends } from '../lib/trendAnalysis';
-import { analyzeOutcomeCorrelation } from '../lib/outcomeCorrelation';
+import { analyzeOutcomeCorrelation, formatOutcomeCompact } from '../lib/outcomeCorrelation';
+import { analyzeKeywordIntelligence } from '../lib/keywordIntelligence';
 import { formatPValue } from '../lib/twoSampleTests';
 import { exportOutliersCsv, exportSampleYouTubeCsv } from '../lib/exportUtils';
 import { HistogramChart } from '../components/charts/HistogramChart';
@@ -111,6 +112,11 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
       ),
     [dataset.records, dataset.quality.outcomeColumn],
   );
+
+  const patternOutcomeStats = useMemo(() => {
+    if (!outcomeCorrelation.hasOutcomes || dataset.records.length === 0) return [];
+    return analyzeKeywordIntelligence(dataset.records, [], []).patterns;
+  }, [dataset.records, outcomeCorrelation.hasOutcomes]);
 
   const isFiltered = minFilter.trim() !== '' || maxFilter.trim() !== '';
 
@@ -592,6 +598,90 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
 
         {outcomeCorrelation.hasOutcomes && (
           <OutcomeScatterChart result={outcomeCorrelation} />
+        )}
+
+        {outcomeCorrelation.hasOutcomes && patternOutcomeStats.some((p) => p.withOutcomeCount > 0) && (
+          <div className="surface-card rounded-xl p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800/80">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Structural Pattern Outcome Impact (With vs. Without)
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Median and mean {dataset.quality.outcomeColumn || 'views'} for titles containing
+                  each structural feature vs. titles without it (Mann-Whitney U two-sided test;
+                  descriptive only).
+                </p>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-lg">
+              <table className="w-full text-xs">
+                <thead className="bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                  <tr>
+                    <th className="py-2.5 px-3 text-left font-medium">Pattern</th>
+                    <th className="py-2.5 px-3 text-right font-medium">With (n)</th>
+                    <th className="py-2.5 px-3 text-right font-medium">With Median</th>
+                    <th className="py-2.5 px-3 text-right font-medium">Without Median</th>
+                    <th className="py-2.5 px-3 text-right font-medium">Median Diff</th>
+                    <th className="py-2.5 px-3 text-right font-medium">With Mean</th>
+                    <th className="py-2.5 px-3 text-right font-medium">Without Mean</th>
+                    <th className="py-2.5 px-3 text-right font-medium">MWU p-value</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 font-mono tabular-nums">
+                  {patternOutcomeStats.map((p) => (
+                    <tr key={p.id}>
+                      <td className="py-2.5 px-3 font-sans font-medium text-slate-900 dark:text-slate-100">
+                        {p.label}
+                      </td>
+                      <td className="py-2.5 px-3 text-right text-slate-600 dark:text-slate-300">
+                        {p.withOutcomeCount.toLocaleString()}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-semibold text-slate-900 dark:text-slate-100">
+                        {p.withMedianOutcome !== null
+                          ? formatOutcomeCompact(p.withMedianOutcome)
+                          : '—'}
+                      </td>
+                      <td className="py-2.5 px-3 text-right text-slate-600 dark:text-slate-400">
+                        {p.withoutMedianOutcome !== null
+                          ? formatOutcomeCompact(p.withoutMedianOutcome)
+                          : '—'}
+                      </td>
+                      <td
+                        className={`py-2.5 px-3 text-right font-semibold ${
+                          p.medianDiffPct === null
+                            ? 'text-slate-400'
+                            : p.medianDiffPct >= 0
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-rose-600 dark:text-rose-400'
+                        }`}
+                      >
+                        {p.medianDiffPct !== null
+                          ? `${p.medianDiffPct >= 0 ? '+' : ''}${p.medianDiffPct.toFixed(1)}%`
+                          : '—'}
+                      </td>
+                      <td className="py-2.5 px-3 text-right text-slate-700 dark:text-slate-300">
+                        {p.withMeanOutcome !== null ? formatOutcomeCompact(p.withMeanOutcome) : '—'}
+                      </td>
+                      <td className="py-2.5 px-3 text-right text-slate-500 dark:text-slate-400">
+                        {p.withoutMeanOutcome !== null
+                          ? formatOutcomeCompact(p.withoutMeanOutcome)
+                          : '—'}
+                      </td>
+                      <td className="py-2.5 px-3 text-right text-slate-600 dark:text-slate-300">
+                        {p.outcomePValue !== null
+                          ? formatPValue(p.outcomePValue)
+                          : p.withOutcomeCount < 3
+                            ? 'n < 3'
+                            : '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
         )}
       </section>
 

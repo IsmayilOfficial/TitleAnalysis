@@ -40,6 +40,84 @@ interface AnalystDatasetContext {
     latestLabel?: string;
     meanDelta?: number;
   };
+  outcomeSummary?: {
+    outcomeColumn: string;
+    validOutcomeCount: number;
+    pearsonR: number | null;
+    pearsonP: number | null;
+    spearmanRho: number | null;
+    spearmanP: number | null;
+    pearsonLogR: number | null;
+    pearsonLogP: number | null;
+    logRSquared: number | null;
+    lengthBuckets: Array<{
+      label: string;
+      count: number;
+      meanOutcome: number;
+      medianOutcome: number;
+    }>;
+    topOutcomeKeywords: Array<{
+      term: string;
+      outcomeCount: number;
+      medianOutcome: number;
+      avgOutcome: number;
+    }>;
+    patternOutcomeImpacts: Array<{
+      label: string;
+      withCount: number;
+      withMedian: number | null;
+      withoutMedian: number | null;
+      medianDiffPct: number | null;
+      withMean: number | null;
+      withoutMean: number | null;
+      meanDiffPct: number | null;
+      mwuPValue: number | null;
+    }>;
+  };
+  comparisonDataset?: {
+    name: string;
+    provenance: string;
+    rowCount: number;
+    mean: number;
+    median: number;
+    std: number;
+    q1: number;
+    q3: number;
+    iqr: number;
+    welch: {
+      meanDiff: number;
+      tStatistic: number;
+      df: number;
+      pValue: number;
+      hedgesG: number;
+      magnitude: string;
+      significant05: boolean;
+    } | null;
+    mannWhitney: {
+      uStatistic: number;
+      zScore: number;
+      pValue: number;
+      rankBiserialR: number;
+      magnitude: string;
+      significant05: boolean;
+    } | null;
+    keywordDiff: {
+      overIndexedPrimary: Array<{
+        term: string;
+        primaryPct: number;
+        secondaryPct: number;
+        deltaPp: number;
+      }>;
+      overIndexedSecondary: Array<{
+        term: string;
+        primaryPct: number;
+        secondaryPct: number;
+        deltaPp: number;
+      }>;
+      onlyInPrimary: string[];
+      onlyInSecondary: string[];
+    } | null;
+  };
 }
 
 interface AnalystHistoryTurn {
@@ -63,7 +141,7 @@ function getGeminiClient(): GoogleGenAI | null {
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '256kb' }));
+  app.use(express.json({ limit: '512kb' }));
 
   app.get('/api/analyst/status', (_req, res) => {
     const available = Boolean(process.env.GEMINI_API_KEY?.trim());
@@ -122,11 +200,13 @@ async function startServer() {
       'You are the TitleAnalysis Studio Data Analyst.',
       'You must ground every numerical statement strictly in the computed JSON dataset statistics provided.',
       'Rules:',
-      '1. Never invent statistics, percentiles, or counts that are not present in the provided context.',
+      '1. Never invent statistics, percentiles, p-values, correlations, or counts that are not present in the provided context.',
       '2. Clearly separate observed dataset facts (exact numbers from context) from interpretive hypotheses or creative suggestions.',
       '3. If provenance is "synthetic-baseline", explicitly remind the user when relevant that the baseline is reconstructed from summary statistics and contains no raw title strings.',
-      '4. Never claim that title length guarantees CTR, views, or YouTube search ranking.',
-      '5. Keep answers concise, clear, and practical for YouTube creators and analysts.',
+      '4. Never claim that title length or structural patterns guarantee CTR, views, or YouTube search ranking; frame outcomeSummary correlations and pattern median/mean differences as observational associations.',
+      '5. When outcomeSummary is present, cite exact Pearson r, Spearman rho, log-scale r, length bucket medians/means, top outcome keywords, and structural pattern impact p-values where relevant.',
+      '6. When comparisonDataset is present, cite exact two-sample test statistics (Welch t, Hedges g, Mann-Whitney U/p, rank-biserial r) and keyword share percentage-point diffs accurately.',
+      '7. Keep answers concise, clear, and practical for YouTube creators and analysts.',
     ].join('\n');
 
     const promptPayload = JSON.stringify(

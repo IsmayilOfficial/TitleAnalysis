@@ -9,6 +9,7 @@ import {
   WordLengthBucket,
 } from '../types/analysis';
 import { computeQuantileFromSorted } from './titleAnalysis';
+import { runMannWhitneyUTest } from './twoSampleTests';
 
 export const DEFAULT_STOP_WORDS: string[] = [
   'a', 'about', 'above', 'after', 'again', 'against', 'all', 'am', 'an', 'and',
@@ -100,6 +101,8 @@ export function analyzeKeywordIntelligence(
     match: (t: string) => boolean;
     count: number;
     lenSum: number;
+    withOutcomes: number[];
+    withoutOutcomes: number[];
   }> = [
     {
       id: 'numbers',
@@ -108,6 +111,8 @@ export function analyzeKeywordIntelligence(
       match: (t) => /\d/.test(t),
       count: 0,
       lenSum: 0,
+      withOutcomes: [],
+      withoutOutcomes: [],
     },
     {
       id: 'question',
@@ -116,6 +121,8 @@ export function analyzeKeywordIntelligence(
       match: (t) => t.includes('?'),
       count: 0,
       lenSum: 0,
+      withOutcomes: [],
+      withoutOutcomes: [],
     },
     {
       id: 'brackets',
@@ -124,6 +131,8 @@ export function analyzeKeywordIntelligence(
       match: (t) => /[[()\u3010\u3011]/.test(t),
       count: 0,
       lenSum: 0,
+      withOutcomes: [],
+      withoutOutcomes: [],
     },
     {
       id: 'divider',
@@ -132,6 +141,8 @@ export function analyzeKeywordIntelligence(
       match: (t) => /[:|\u2014]|\s-\s/.test(t),
       count: 0,
       lenSum: 0,
+      withOutcomes: [],
+      withoutOutcomes: [],
     },
     {
       id: 'exclamation',
@@ -140,6 +151,8 @@ export function analyzeKeywordIntelligence(
       match: (t) => t.includes('!'),
       count: 0,
       lenSum: 0,
+      withOutcomes: [],
+      withoutOutcomes: [],
     },
     {
       id: 'allcaps',
@@ -148,6 +161,8 @@ export function analyzeKeywordIntelligence(
       match: (t) => /\b[\p{Lu}]{3,}\b/u.test(t),
       count: 0,
       lenSum: 0,
+      withOutcomes: [],
+      withoutOutcomes: [],
     },
     {
       id: 'year',
@@ -156,6 +171,8 @@ export function analyzeKeywordIntelligence(
       match: (t) => /\b20[0-3]\d\b/.test(t),
       count: 0,
       lenSum: 0,
+      withOutcomes: [],
+      withoutOutcomes: [],
     },
   ];
 
@@ -224,10 +241,15 @@ export function analyzeKeywordIntelligence(
       }
     }
 
+    const hasOutcome =
+      rec.views !== undefined && Number.isFinite(rec.views) && rec.views >= 0;
     for (const pat of patternDefs) {
       if (pat.match(rec.title)) {
         pat.count++;
         pat.lenSum += rec.length;
+        if (hasOutcome) pat.withOutcomes.push(rec.views as number);
+      } else if (hasOutcome) {
+        pat.withoutOutcomes.push(rec.views as number);
       }
     }
   }
@@ -290,15 +312,50 @@ export function analyzeKeywordIntelligence(
     pct: totalTokens > 0 ? (wordLengthCounts[idx] / totalTokens) * 100 : 0,
   }));
 
+  const computeGroupOutcomeStats = (values: number[]) => {
+    if (values.length === 0) {
+      return { mean: null as number | null, median: null as number | null };
+    }
+    const mean = values.reduce((acc, v) => acc + v, 0) / values.length;
+    const sorted = [...values].sort((a, b) => a - b);
+    const median = computeQuantileFromSorted(sorted, 0.5);
+    return { mean, median };
+  };
+
   const patterns: TitlePatternStat[] = patternDefs
-    .map((p) => ({
-      id: p.id,
-      label: p.label,
-      description: p.description,
-      count: p.count,
-      pct: totalTitlesAnalyzed > 0 ? (p.count / totalTitlesAnalyzed) * 100 : 0,
-      meanLength: p.count > 0 ? p.lenSum / p.count : 0,
-    }))
+    .map((p) => {
+      const withStats = computeGroupOutcomeStats(p.withOutcomes);
+      const withoutStats = computeGroupOutcomeStats(p.withoutOutcomes);
+      const meanDiffPct =
+        withStats.mean !== null && withoutStats.mean !== null && withoutStats.mean > 0
+          ? ((withStats.mean - withoutStats.mean) / withoutStats.mean) * 100
+          : null;
+      const medianDiffPct =
+        withStats.median !== null && withoutStats.median !== null && withoutStats.median > 0
+          ? ((withStats.median - withoutStats.median) / withoutStats.median) * 100
+          : null;
+      const mwResult =
+        p.withOutcomes.length >= 3 && p.withoutOutcomes.length >= 3
+          ? runMannWhitneyUTest(p.withoutOutcomes, p.withOutcomes)
+          : null;
+
+      return {
+        id: p.id,
+        label: p.label,
+        description: p.description,
+        count: p.count,
+        pct: totalTitlesAnalyzed > 0 ? (p.count / totalTitlesAnalyzed) * 100 : 0,
+        meanLength: p.count > 0 ? p.lenSum / p.count : 0,
+        withOutcomeCount: p.withOutcomes.length,
+        withMeanOutcome: withStats.mean,
+        withMedianOutcome: withStats.median,
+        withoutMeanOutcome: withoutStats.mean,
+        withoutMedianOutcome: withoutStats.median,
+        meanDiffPct,
+        medianDiffPct,
+        outcomePValue: mwResult?.pValue ?? null,
+      };
+    })
     .sort((a, b) => b.count - a.count);
 
   return {

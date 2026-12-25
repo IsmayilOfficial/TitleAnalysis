@@ -4,6 +4,7 @@ import {
   Bot,
   CheckCircle2,
   Database,
+  GitCompare,
   Loader2,
   Send,
   Sparkles,
@@ -15,17 +16,24 @@ import {
   DatasetEntry,
   FullStats,
 } from '../types/analysis';
-import { analyzeKeywordIntelligence } from '../lib/keywordIntelligence';
+import {
+  analyzeKeywordIntelligence,
+  compareKeywordSets,
+} from '../lib/keywordIntelligence';
 import { analyzeTrends } from '../lib/trendAnalysis';
+import { analyzeOutcomeCorrelation } from '../lib/outcomeCorrelation';
+import { computeFullStats } from '../lib/titleAnalysis';
+import { compareTwoSamples } from '../lib/twoSampleTests';
 
 interface AiAnalystPageProps {
   dataset: DatasetEntry;
+  datasets: DatasetEntry[];
   stats: FullStats | null;
   customStopWords: string[];
   disabledDefaultStopWords: string[];
 }
 
-const SUGGESTED_QUESTIONS = [
+const BASE_SUGGESTED_QUESTIONS = [
   'Summarize the distribution shape, central tendency, and spread of this dataset.',
   'What character-length range covers the middle 50% of titles, and how skewed is the tail?',
   'Explain the Tukey outlier thresholds and what the extreme short or long values represent.',
@@ -34,6 +42,7 @@ const SUGGESTED_QUESTIONS = [
 
 export const AiAnalystPage: React.FC<AiAnalystPageProps> = ({
   dataset,
+  datasets,
   stats,
   customStopWords,
   disabledDefaultStopWords,
@@ -41,6 +50,7 @@ export const AiAnalystPage: React.FC<AiAnalystPageProps> = ({
   const [messages, setMessages] = useState<AnalystMessage[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [compareDatasetId, setCompareDatasetId] = useState<string>('');
   const [serviceStatus, setServiceStatus] = useState<'checking' | 'available' | 'unconfigured'>(
     'checking',
   );
@@ -61,6 +71,16 @@ export const AiAnalystPage: React.FC<AiAnalystPageProps> = ({
     };
   }, []);
 
+  const comparableDatasets = useMemo(
+    () => datasets.filter((d) => d.id !== dataset.id),
+    [datasets, dataset.id],
+  );
+
+  const selectedCompareDataset = useMemo(
+    () => comparableDatasets.find((d) => d.id === compareDatasetId) ?? null,
+    [comparableDatasets, compareDatasetId],
+  );
+
   const keywordIntel = useMemo(
     () =>
       dataset.records.length > 0
@@ -75,8 +95,168 @@ export const AiAnalystPage: React.FC<AiAnalystPageProps> = ({
 
   const trendSummary = useMemo(() => analyzeTrends(dataset.records), [dataset.records]);
 
+  const outcomeCorrelation = useMemo(
+    () =>
+      analyzeOutcomeCorrelation(
+        dataset.records,
+        dataset.quality.outcomeColumn || 'views',
+      ),
+    [dataset.records, dataset.quality.outcomeColumn],
+  );
+
+  const compareContext = useMemo(() => {
+    if (!selectedCompareDataset || !stats) return null;
+    const compareStats = computeFullStats(selectedCompareDataset.lengths);
+    if (!compareStats) return null;
+
+    const hypothesis = compareTwoSamples(
+      dataset.name,
+      dataset.lengths,
+      selectedCompareDataset.name,
+      selectedCompareDataset.lengths,
+    );
+
+    const compareKw =
+      keywordIntel && selectedCompareDataset.records.length > 0
+        ? analyzeKeywordIntelligence(
+            selectedCompareDataset.records,
+            customStopWords,
+            disabledDefaultStopWords,
+          )
+        : null;
+    const kwDiff =
+      keywordIntel && compareKw ? compareKeywordSets(keywordIntel, compareKw) : null;
+
+    return {
+      name: selectedCompareDataset.name,
+      provenance: selectedCompareDataset.provenance,
+      rowCount: compareStats.count,
+      mean: Number(compareStats.mean.toFixed(3)),
+      median: Number(compareStats.median.toFixed(2)),
+      std: Number(compareStats.std.toFixed(3)),
+      q1: Number(compareStats.q1.toFixed(2)),
+      q3: Number(compareStats.q3.toFixed(2)),
+      iqr: Number(compareStats.iqr.toFixed(2)),
+      welch: hypothesis.welch
+        ? {
+            meanDiff: Number(hypothesis.welch.meanDiff.toFixed(3)),
+            tStatistic: Number(hypothesis.welch.tStatistic.toFixed(3)),
+            df: Number(hypothesis.welch.df.toFixed(1)),
+            pValue: Number(hypothesis.welch.pValue.toFixed(6)),
+            hedgesG: Number(hypothesis.welch.hedgesG.toFixed(3)),
+            magnitude: hypothesis.welch.magnitude,
+            significant05: hypothesis.welch.significant05,
+          }
+        : null,
+      mannWhitney: hypothesis.mannWhitney
+        ? {
+            uStatistic: hypothesis.mannWhitney.uStatistic,
+            zScore: Number(hypothesis.mannWhitney.zScore.toFixed(3)),
+            pValue: Number(hypothesis.mannWhitney.pValue.toFixed(6)),
+            rankBiserialR: Number(hypothesis.mannWhitney.rankBiserialR.toFixed(3)),
+            magnitude: hypothesis.mannWhitney.magnitude,
+            significant05: hypothesis.mannWhitney.significant05,
+          }
+        : null,
+      keywordDiff: kwDiff
+        ? {
+            overIndexedPrimary: kwDiff.overIndexedPrimary.slice(0, 6).map((item) => ({
+              term: item.term,
+              primaryPct: Number(item.primaryPct.toFixed(2)),
+              secondaryPct: Number(item.secondaryPct.toFixed(2)),
+              deltaPp: Number(item.deltaPct.toFixed(2)),
+            })),
+            overIndexedSecondary: kwDiff.overIndexedSecondary.slice(0, 6).map((item) => ({
+              term: item.term,
+              primaryPct: Number(item.primaryPct.toFixed(2)),
+              secondaryPct: Number(item.secondaryPct.toFixed(2)),
+              deltaPp: Number(item.deltaPct.toFixed(2)),
+            })),
+            onlyInPrimary: kwDiff.onlyInPrimary.slice(0, 6).map((item) => item.term),
+            onlyInSecondary: kwDiff.onlyInSecondary.slice(0, 6).map((item) => item.term),
+          }
+        : null,
+    };
+  }, [
+    selectedCompareDataset,
+    stats,
+    dataset.name,
+    dataset.lengths,
+    keywordIntel,
+    customStopWords,
+    disabledDefaultStopWords,
+  ]);
+
   const datasetContext = useMemo(() => {
     if (!stats) return null;
+
+    const outcomeSummary = outcomeCorrelation.hasOutcomes
+      ? {
+          outcomeColumn: outcomeCorrelation.outcomeLabel,
+          validOutcomeCount: outcomeCorrelation.validCount,
+          pearsonR: outcomeCorrelation.pearson
+            ? Number(outcomeCorrelation.pearson.coefficient.toFixed(4))
+            : null,
+          pearsonP: outcomeCorrelation.pearson
+            ? Number(outcomeCorrelation.pearson.pValue.toFixed(6))
+            : null,
+          spearmanRho: outcomeCorrelation.spearman
+            ? Number(outcomeCorrelation.spearman.coefficient.toFixed(4))
+            : null,
+          spearmanP: outcomeCorrelation.spearman
+            ? Number(outcomeCorrelation.spearman.pValue.toFixed(6))
+            : null,
+          pearsonLogR: outcomeCorrelation.pearsonLog
+            ? Number(outcomeCorrelation.pearsonLog.coefficient.toFixed(4))
+            : null,
+          pearsonLogP: outcomeCorrelation.pearsonLog
+            ? Number(outcomeCorrelation.pearsonLog.pValue.toFixed(6))
+            : null,
+          logRSquared: outcomeCorrelation.logRegression
+            ? Number(outcomeCorrelation.logRegression.rSquared.toFixed(4))
+            : null,
+          lengthBuckets: outcomeCorrelation.buckets.map((b) => ({
+            label: b.label,
+            count: b.count,
+            meanOutcome: Number(b.meanOutcome.toFixed(1)),
+            medianOutcome: Number(b.medianOutcome.toFixed(1)),
+          })),
+          topOutcomeKeywords: (keywordIntel?.unigrams ?? [])
+            .filter((u) => u.medianOutcome !== null && u.outcomeCount > 0)
+            .sort(
+              (a, b) =>
+                (b.medianOutcome ?? 0) - (a.medianOutcome ?? 0) ||
+                b.outcomeCount - a.outcomeCount,
+            )
+            .slice(0, 8)
+            .map((u) => ({
+              term: u.term,
+              outcomeCount: u.outcomeCount,
+              medianOutcome: Number((u.medianOutcome ?? 0).toFixed(1)),
+              avgOutcome: Number((u.avgOutcome ?? 0).toFixed(1)),
+            })),
+          patternOutcomeImpacts: (keywordIntel?.patterns ?? [])
+            .filter((p) => p.withOutcomeCount > 0)
+            .map((p) => ({
+              label: p.label,
+              withCount: p.withOutcomeCount,
+              withMedian:
+                p.withMedianOutcome !== null ? Number(p.withMedianOutcome.toFixed(1)) : null,
+              withoutMedian:
+                p.withoutMedianOutcome !== null
+                  ? Number(p.withoutMedianOutcome.toFixed(1))
+                  : null,
+              medianDiffPct:
+                p.medianDiffPct !== null ? Number(p.medianDiffPct.toFixed(1)) : null,
+              withMean: p.withMeanOutcome !== null ? Number(p.withMeanOutcome.toFixed(1)) : null,
+              withoutMean:
+                p.withoutMeanOutcome !== null ? Number(p.withoutMeanOutcome.toFixed(1)) : null,
+              meanDiffPct: p.meanDiffPct !== null ? Number(p.meanDiffPct.toFixed(1)) : null,
+              mwuPValue: p.outcomePValue !== null ? Number(p.outcomePValue.toFixed(6)) : null,
+            })),
+        }
+      : undefined;
+
     return {
       datasetName: dataset.name,
       provenance: dataset.provenance,
@@ -126,8 +306,33 @@ export const AiAnalystPage: React.FC<AiAnalystPageProps> = ({
             ? Number(trendSummary.meanShift.toFixed(2))
             : undefined,
       },
+      outcomeSummary,
+      comparisonDataset: compareContext ?? undefined,
     };
-  }, [dataset.name, dataset.provenance, stats, keywordIntel, trendSummary]);
+  }, [
+    dataset.name,
+    dataset.provenance,
+    stats,
+    keywordIntel,
+    trendSummary,
+    outcomeCorrelation,
+    compareContext,
+  ]);
+
+  const suggestedQuestions = useMemo(() => {
+    const dynamic: string[] = [];
+    if (outcomeCorrelation.hasOutcomes) {
+      dynamic.push(
+        `How do title length and structural patterns correlate with ${outcomeCorrelation.outcomeLabel} in this dataset?`,
+      );
+    }
+    if (compareContext) {
+      dynamic.push(
+        `How does ${dataset.name} compare statistically and lexically against ${compareContext.name}?`,
+      );
+    }
+    return [...dynamic, ...BASE_SUGGESTED_QUESTIONS].slice(0, 4);
+  }, [outcomeCorrelation.hasOutcomes, outcomeCorrelation.outcomeLabel, compareContext, dataset.name]);
 
   const askQuestion = async (questionText: string) => {
     const trimmed = questionText.trim();
@@ -236,13 +441,34 @@ export const AiAnalystPage: React.FC<AiAnalystPageProps> = ({
                 AI Data Analyst
               </h1>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Optional server-side assistant grounded strictly in computed statistics for{' '}
+                Server-side assistant grounded strictly in computed statistics, outcome
+                correlations, pattern impacts, and optional dataset diffs for{' '}
                 <span className="font-medium">{dataset.name}</span>.
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            {comparableDatasets.length > 0 && (
+              <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
+                <GitCompare className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                <span>2nd dataset diff:</span>
+                <select
+                  value={selectedCompareDataset?.id ?? ''}
+                  onChange={(e) => setCompareDatasetId(e.target.value)}
+                  aria-label="Optional second dataset diff context"
+                  className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 cursor-pointer max-w-[230px]"
+                >
+                  <option value="">None (single dataset)</option>
+                  {comparableDatasets.map((ds) => (
+                    <option key={ds.id} value={ds.id}>
+                      {ds.name} ({ds.lengths.length.toLocaleString()})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
             {messages.length > 0 && (
               <button
                 type="button"
@@ -258,12 +484,6 @@ export const AiAnalystPage: React.FC<AiAnalystPageProps> = ({
 
         {/* Grounded Context Snapshot */}
         <div className="mt-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
-          <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800">
-            <div className="text-slate-500 dark:text-slate-400">Provenance</div>
-            <div className="font-mono font-medium text-slate-900 dark:text-slate-100 mt-0.5 truncate">
-              {dataset.provenance}
-            </div>
-          </div>
           <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800">
             <div className="text-slate-500 dark:text-slate-400">Sample Size</div>
             <div className="font-mono font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
@@ -289,9 +509,17 @@ export const AiAnalystPage: React.FC<AiAnalystPageProps> = ({
             </div>
           </div>
           <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800">
-            <div className="text-slate-500 dark:text-slate-400">Top Keywords</div>
-            <div className="font-mono font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
-              {keywordIntel ? `${keywordIntel.unigrams.length} tracked` : 'Length-only'}
+            <div className="text-slate-500 dark:text-slate-400">Outcome Context</div>
+            <div className="font-mono font-semibold text-slate-900 dark:text-slate-100 mt-0.5 truncate">
+              {outcomeCorrelation.hasOutcomes
+                ? `${outcomeCorrelation.outcomeLabel} (r=${outcomeCorrelation.spearman?.coefficient.toFixed(2) ?? 'n/a'})`
+                : 'Length-only'}
+            </div>
+          </div>
+          <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800">
+            <div className="text-slate-500 dark:text-slate-400">2nd Dataset Diff</div>
+            <div className="font-mono font-semibold text-slate-900 dark:text-slate-100 mt-0.5 truncate">
+              {compareContext ? compareContext.name : 'Not attached'}
             </div>
           </div>
         </div>
@@ -317,11 +545,17 @@ export const AiAnalystPage: React.FC<AiAnalystPageProps> = ({
         {messages.length === 0 ? (
           <div className="py-4 space-y-4">
             <p className="text-xs font-medium text-slate-600 dark:text-slate-400">
-              Ask a question about <span className="font-semibold">{dataset.name}</span> or pick a
-              prompt below:
+              Ask a question about <span className="font-semibold">{dataset.name}</span>
+              {compareContext ? (
+                <>
+                  {' '}
+                  compared against <span className="font-semibold">{compareContext.name}</span>
+                </>
+              ) : null}{' '}
+              or pick a prompt below:
             </p>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {SUGGESTED_QUESTIONS.map((q) => (
+              {suggestedQuestions.map((q) => (
                 <button
                   key={q}
                   type="button"
@@ -423,7 +657,7 @@ export const AiAnalystPage: React.FC<AiAnalystPageProps> = ({
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder={`Ask about ${dataset.name} statistics, outliers, or patterns...`}
+            placeholder={`Ask about ${dataset.name} statistics, outcomes, or comparisons...`}
             disabled={loading}
             className="flex-1 px-4 py-2.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
           />

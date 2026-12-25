@@ -19,6 +19,7 @@ import {
   compareKeywordSets,
 } from '../lib/keywordIntelligence';
 import { formatOutcomeCompact } from '../lib/outcomeCorrelation';
+import { formatPValue } from '../lib/twoSampleTests';
 import { exportKeywordsCsv } from '../lib/exportUtils';
 
 interface KeywordsPageProps {
@@ -655,6 +656,24 @@ export const KeywordsPage: React.FC<KeywordsPageProps> = ({
                     {p.description}
                     {p.count > 0 ? ` · Mean ${p.meanLength.toFixed(1)} chars` : ''}
                   </p>
+                  {hasOutcomeData && p.withMedianOutcome !== null && p.withoutMedianOutcome !== null && (
+                    <p className="text-[11px] font-mono tabular-nums mt-0.5 text-slate-600 dark:text-slate-300">
+                      With med {formatOutcomeCompact(p.withMedianOutcome)} vs. without{' '}
+                      {formatOutcomeCompact(p.withoutMedianOutcome)}
+                      {p.medianDiffPct !== null && (
+                        <span
+                          className={
+                            p.medianDiffPct >= 0
+                              ? 'text-emerald-600 dark:text-emerald-400 font-semibold ml-1.5'
+                              : 'text-rose-600 dark:text-rose-400 font-semibold ml-1.5'
+                          }
+                        >
+                          ({p.medianDiffPct >= 0 ? '+' : ''}
+                          {p.medianDiffPct.toFixed(1)}%)
+                        </span>
+                      )}
+                    </p>
+                  )}
                 </div>
               ))}
             </div>
@@ -690,6 +709,103 @@ export const KeywordsPage: React.FC<KeywordsPageProps> = ({
           </section>
         </div>
       </div>
+
+      {/* Structural Pattern Outcome Impact (With vs. Without) */}
+      {hasOutcomeData && intel.patterns.some((p) => p.withOutcomeCount > 0) && (
+        <section className="surface-card rounded-xl p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800/80">
+            <div>
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100 inline-flex items-center gap-2">
+                <TrendingUp className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                Structural Pattern Outcome Impact ({outcomeLabel})
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Median &amp; mean {outcomeLabel} comparing titles with vs. without each structural
+                pattern, with two-sided Mann-Whitney U significance. Observational only, not causal.
+              </p>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-lg">
+            <table className="w-full text-xs">
+              <thead className="bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                <tr>
+                  <th className="py-2.5 px-3 text-left font-medium">Pattern</th>
+                  <th className="py-2.5 px-3 text-right font-medium">With (n)</th>
+                  <th className="py-2.5 px-3 text-right font-medium">With Median</th>
+                  <th className="py-2.5 px-3 text-right font-medium">Without Median</th>
+                  <th className="py-2.5 px-3 text-right font-medium">Median Diff</th>
+                  <th className="py-2.5 px-3 text-right font-medium">With Mean</th>
+                  <th className="py-2.5 px-3 text-right font-medium">Without Mean</th>
+                  <th className="py-2.5 px-3 text-right font-medium">Mean Diff</th>
+                  <th className="py-2.5 px-3 text-right font-medium">MWU p-value</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 font-mono tabular-nums">
+                {intel.patterns.map((p) => (
+                  <tr key={p.id}>
+                    <td className="py-2.5 px-3 font-sans font-medium text-slate-900 dark:text-slate-100">
+                      {p.label}
+                    </td>
+                    <td className="py-2.5 px-3 text-right text-slate-600 dark:text-slate-300">
+                      {p.withOutcomeCount.toLocaleString()}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-semibold text-slate-900 dark:text-slate-100">
+                      {p.withMedianOutcome !== null ? formatOutcomeCompact(p.withMedianOutcome) : '—'}
+                    </td>
+                    <td className="py-2.5 px-3 text-right text-slate-600 dark:text-slate-400">
+                      {p.withoutMedianOutcome !== null
+                        ? formatOutcomeCompact(p.withoutMedianOutcome)
+                        : '—'}
+                    </td>
+                    <td
+                      className={`py-2.5 px-3 text-right font-semibold ${
+                        p.medianDiffPct === null
+                          ? 'text-slate-400'
+                          : p.medianDiffPct >= 0
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-rose-600 dark:text-rose-400'
+                      }`}
+                    >
+                      {p.medianDiffPct !== null
+                        ? `${p.medianDiffPct >= 0 ? '+' : ''}${p.medianDiffPct.toFixed(1)}%`
+                        : '—'}
+                    </td>
+                    <td className="py-2.5 px-3 text-right text-slate-700 dark:text-slate-300">
+                      {p.withMeanOutcome !== null ? formatOutcomeCompact(p.withMeanOutcome) : '—'}
+                    </td>
+                    <td className="py-2.5 px-3 text-right text-slate-500 dark:text-slate-400">
+                      {p.withoutMeanOutcome !== null
+                        ? formatOutcomeCompact(p.withoutMeanOutcome)
+                        : '—'}
+                    </td>
+                    <td
+                      className={`py-2.5 px-3 text-right ${
+                        p.meanDiffPct === null
+                          ? 'text-slate-400'
+                          : p.meanDiffPct >= 0
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-rose-600 dark:text-rose-400'
+                      }`}
+                    >
+                      {p.meanDiffPct !== null
+                        ? `${p.meanDiffPct >= 0 ? '+' : ''}${p.meanDiffPct.toFixed(1)}%`
+                        : '—'}
+                    </td>
+                    <td className="py-2.5 px-3 text-right text-slate-600 dark:text-slate-300">
+                      {p.outcomePValue !== null
+                        ? formatPValue(p.outcomePValue)
+                        : p.withOutcomeCount < 3
+                          ? 'n < 3'
+                          : '—'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
 
       {/* Keyword Diff vs. Another Dataset */}
       {comparableTextDatasets.length > 0 && resolvedCompareDataset && keywordDiff && (

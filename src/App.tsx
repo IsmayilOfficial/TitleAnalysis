@@ -776,6 +776,7 @@ export function App() {
           {activePage === 'ai-analyst' && (
             <AiAnalystPage
               dataset={activeDataset}
+              datasets={datasets}
               stats={activeStats}
               customStopWords={customStopWords}
               disabledDefaultStopWords={disabledDefaultStopWords}

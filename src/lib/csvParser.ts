@@ -21,9 +21,13 @@ export interface ExtractedColumnData {
   quality: DatasetQualityReport;
 }
 
+export type DeduplicationStrategy = 'first' | 'highest-outcome' | 'latest-date';
+
 export interface ExtractColumnOptions {
   dateColumnIndex?: number | null;
   outcomeColumnIndex?: number | null;
+  deduplicateByTitle?: boolean;
+  deduplicationStrategy?: DeduplicationStrategy;
 }
 
 /**
@@ -312,6 +316,80 @@ export function extractTitlesFromParsedCsv(
       ...(views !== undefined ? { views } : {}),
     });
     lengths.push(len);
+  }
+
+  const deduplicateByTitle = Boolean(options?.deduplicateByTitle);
+  const strategy: DeduplicationStrategy = options?.deduplicationStrategy ?? 'first';
+
+  if (deduplicateByTitle) {
+    const dedupMap = new Map<string, TitleRecord>();
+    for (const rec of records) {
+      const existing = dedupMap.get(rec.title);
+      if (!existing) {
+        dedupMap.set(rec.title, rec);
+        continue;
+      }
+      if (strategy === 'highest-outcome') {
+        const curViews = rec.views ?? -1;
+        const prevViews = existing.views ?? -1;
+        if (curViews > prevViews) {
+          dedupMap.set(rec.title, rec);
+        }
+      } else if (strategy === 'latest-date') {
+        const curTs = rec.publishedAt ? Date.parse(rec.publishedAt) : -Infinity;
+        const prevTs = existing.publishedAt ? Date.parse(existing.publishedAt) : -Infinity;
+        if (curTs > prevTs) {
+          dedupMap.set(rec.title, rec);
+        }
+      }
+    }
+
+    const dedupedRecords: TitleRecord[] = [];
+    const dedupedLengths: number[] = [];
+    let dedupDatedCount = 0;
+    let dedupOutcomeCount = 0;
+    for (const item of dedupMap.values()) {
+      const reindexed: TitleRecord = {
+        ...item,
+        id: dedupedRecords.length,
+      };
+      if (reindexed.publishedAt) dedupDatedCount++;
+      if (reindexed.views !== undefined) dedupOutcomeCount++;
+      dedupedRecords.push(reindexed);
+      dedupedLengths.push(reindexed.length);
+    }
+
+    const deduplicatedRows = records.length - dedupedRecords.length;
+
+    return {
+      records: dedupedRecords,
+      lengths: dedupedLengths,
+      quality: {
+        totalRowsDetected: parsed.totalRowsDetected,
+        validCount: dedupedRecords.length,
+        emptyRows: parsed.emptyRows,
+        invalidRows,
+        duplicateCount,
+        uniqueTitleCount: seen.size,
+        truncated: parsed.truncated,
+        maxRowLimit: MAX_CSV_ROWS,
+        encoding,
+        delimiter: parsed.delimiter,
+        titleColumn: parsed.headers[columnIndex] ?? `column_${columnIndex + 1}`,
+        dateColumn:
+          dateColIdx !== null && dateColIdx !== undefined && dateColIdx >= 0
+            ? parsed.headers[dateColIdx]
+            : undefined,
+        datedRowCount: dedupDatedCount > 0 ? dedupDatedCount : undefined,
+        outcomeColumn:
+          outcomeColIdx !== null && outcomeColIdx !== undefined && outcomeColIdx >= 0
+            ? parsed.headers[outcomeColIdx]
+            : undefined,
+        outcomeRowCount: dedupOutcomeCount > 0 ? dedupOutcomeCount : undefined,
+        deduplicatedRows,
+        deduplicationStrategy: strategy,
+      },
+    };
   }
 
   return {

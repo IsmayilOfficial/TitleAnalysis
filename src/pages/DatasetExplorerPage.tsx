@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { DatasetEntry, FullStats, PageId } from '../types/analysis';
 import {
+  DeduplicationStrategy,
   MAX_CSV_ROWS,
   ParsedCsvResult,
   decodeCsvBuffer,
@@ -69,6 +70,8 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
 }) => {
   const [isDragging, setIsDragging] = useState(false);
   const [stagedCsv, setStagedCsv] = useState<StagedCsv | null>(null);
+  const [deduplicateOnImport, setDeduplicateOnImport] = useState(false);
+  const [dedupStrategy, setDedupStrategy] = useState<DeduplicationStrategy>('first');
   const [csvError, setCsvError] = useState<string | null>(null);
   const [manualName, setManualName] = useState('');
   const [manualLines, setManualLines] = useState('');
@@ -88,6 +91,8 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
         setCsvError('The selected CSV file contains no readable data rows.');
         return;
       }
+      setDeduplicateOnImport(false);
+      setDedupStrategy('first');
       setStagedCsv({
         fileName: file.name,
         buffer,
@@ -136,9 +141,11 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
       {
         dateColumnIndex: stagedCsv.dateColumnIndex,
         outcomeColumnIndex: stagedCsv.outcomeColumnIndex,
+        deduplicateByTitle: deduplicateOnImport,
+        deduplicationStrategy: dedupStrategy,
       },
     );
-  }, [stagedCsv]);
+  }, [stagedCsv, deduplicateOnImport, dedupStrategy]);
 
   const handleCommitCsv = () => {
     if (!stagedCsv || !stagedExtraction) return;
@@ -151,11 +158,16 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
       return;
     }
 
+    const dedupNote =
+      stagedExtraction.quality.deduplicatedRows && stagedExtraction.quality.deduplicatedRows > 0
+        ? `; ${stagedExtraction.quality.deduplicatedRows.toLocaleString()} duplicate rows collapsed`
+        : '';
+
     const now = new Date().toISOString();
     const newEntry: DatasetEntry = {
       id: `csv-${Date.now()}`,
       name: stagedCsv.fileName,
-      description: `Imported CSV dataset (${stagedExtraction.records.length.toLocaleString()} valid titles from column "${stagedExtraction.quality.titleColumn}").`,
+      description: `Imported CSV dataset (${stagedExtraction.records.length.toLocaleString()} valid titles from column "${stagedExtraction.quality.titleColumn}"${dedupNote}).`,
       provenance: 'imported-csv',
       isBuiltIn: false,
       createdAt: now,
@@ -175,7 +187,7 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
     onNotify(
       'success',
       `Imported ${newEntry.name}`,
-      `${newEntry.lengths.length.toLocaleString()} valid titles ready for analysis.`,
+      `${newEntry.lengths.length.toLocaleString()} titles loaded${dedupNote}.`,
     );
   };
 
@@ -545,6 +557,49 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
             </label>
           </div>
 
+          {/* One-Click Duplicate Title Removal */}
+          <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-lg bg-slate-50 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800 text-xs">
+            <label className="flex items-center gap-2.5 font-medium text-slate-800 dark:text-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={deduplicateOnImport}
+                onChange={(e) => setDeduplicateOnImport(e.target.checked)}
+                className="rounded accent-indigo-600 w-4 h-4"
+              />
+              <span>
+                Remove duplicate titles on import{' '}
+                {stagedExtraction.quality.duplicateCount > 0 ? (
+                  <span className="font-mono text-indigo-600 dark:text-indigo-400">
+                    ({stagedExtraction.quality.duplicateCount.toLocaleString()} duplicate
+                    {stagedExtraction.quality.duplicateCount === 1 ? '' : 's'} detected)
+                  </span>
+                ) : (
+                  <span className="text-slate-400">(0 duplicates detected)</span>
+                )}
+              </span>
+            </label>
+
+            {deduplicateOnImport && (
+              <label className="flex items-center gap-2 text-slate-600 dark:text-slate-400">
+                <span>Keep row:</span>
+                <select
+                  value={dedupStrategy}
+                  onChange={(e) => setDedupStrategy(e.target.value as DeduplicationStrategy)}
+                  aria-label="Duplicate resolution strategy"
+                  className="px-2.5 py-1 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md text-slate-900 dark:text-slate-100 cursor-pointer"
+                >
+                  <option value="first">First occurrence</option>
+                  {stagedCsv.outcomeColumnIndex !== null && (
+                    <option value="highest-outcome">Highest outcome value</option>
+                  )}
+                  {stagedCsv.dateColumnIndex !== null && (
+                    <option value="latest-date">Most recent date</option>
+                  )}
+                </select>
+              </label>
+            )}
+          </div>
+
           {/* Import Validation Feedback */}
           <div className="grid grid-cols-2 sm:grid-cols-6 gap-3 pt-2 text-xs">
             <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
@@ -554,7 +609,9 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
               </div>
             </div>
             <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-              <div className="text-slate-500 dark:text-slate-400">Valid Titles</div>
+              <div className="text-slate-500 dark:text-slate-400">
+                {deduplicateOnImport ? 'Unique Titles Kept' : 'Valid Titles'}
+              </div>
               <div className="font-mono tabular-nums font-semibold text-sm text-emerald-600 dark:text-emerald-400 mt-0.5">
                 {stagedExtraction.quality.validCount.toLocaleString()}
               </div>
@@ -572,9 +629,13 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
               </div>
             </div>
             <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-              <div className="text-slate-500 dark:text-slate-400">Duplicates</div>
+              <div className="text-slate-500 dark:text-slate-400">
+                {deduplicateOnImport ? 'Duplicates Removed' : 'Duplicates'}
+              </div>
               <div className="font-mono tabular-nums font-semibold text-sm text-slate-900 dark:text-slate-100 mt-0.5">
-                {stagedExtraction.quality.duplicateCount.toLocaleString()}
+                {deduplicateOnImport
+                  ? (stagedExtraction.quality.deduplicatedRows ?? 0).toLocaleString()
+                  : stagedExtraction.quality.duplicateCount.toLocaleString()}
               </div>
             </div>
             <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">

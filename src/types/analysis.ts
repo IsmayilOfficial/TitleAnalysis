@@ -41,6 +41,8 @@ export interface DatasetQualityReport {
   datedRowCount?: number;
   outcomeColumn?: string;
   outcomeRowCount?: number;
+  deduplicatedRows?: number;
+  deduplicationStrategy?: 'first' | 'highest-outcome' | 'latest-date';
 }
 
 export interface DatasetEntry {
@@ -226,6 +228,14 @@ export interface TitlePatternStat {
   count: number;
   pct: number;
   meanLength: number;
+  withOutcomeCount: number;
+  withMeanOutcome: number | null;
+  withMedianOutcome: number | null;
+  withoutMeanOutcome: number | null;
+  withoutMedianOutcome: number | null;
+  meanDiffPct: number | null;
+  medianDiffPct: number | null;
+  outcomePValue: number | null;
 }
 
 export interface KeywordIntelligenceResult {
