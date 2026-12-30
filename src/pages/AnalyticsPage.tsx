@@ -10,8 +10,8 @@ import {
   TrendingUp,
   X,
 } from 'lucide-react';
-import { AnalyticsFilterPreset, DatasetEntry, FullStats, PageId } from '../types/analysis';
-import { computeFullStats } from '../lib/titleAnalysis';
+import { AnalyticsFilterPreset, DatasetEntry, FullStats, MetricSnapshotEntry, PageId } from '../types/analysis';
+import { computeFullStats, computeQuantileFromSorted } from '../lib/titleAnalysis';
 import { switchDatasetOutcomeColumn } from '../lib/datasetTransform';
 import { analyzePublishingHeatmap, analyzeTrends } from '../lib/trendAnalysis';
 import { analyzeOutcomeCorrelation, formatOutcomeCompact } from '../lib/outcomeCorrelation';
@@ -42,6 +42,7 @@ import { TopBottomCohortCard } from '../components/charts/TopBottomCohortCard';
 import { ContentPillarsCard } from '../components/charts/ContentPillarsCard';
 import { OptimalLengthCurveChart } from '../components/charts/OptimalLengthCurveChart';
 import { HookArchetypesCard } from '../components/charts/HookArchetypesCard';
+import { SnapshotProjectionChart } from '../components/charts/SnapshotProjectionChart';
 import {
   analyzeHookArchetypes,
   clusterTitlesIntoPillars,
@@ -49,7 +50,9 @@ import {
 } from '../lib/contentIntelligence';
 import {
   loadAnalyticsPresets,
+  loadMetricSnapshots,
   saveAnalyticsPresets,
+  saveMetricSnapshots,
 } from '../lib/storage';
 import {
   compareTopVsBottomPerformers,
@@ -108,11 +111,24 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
   const [presets, setPresets] = useState<AnalyticsFilterPreset[]>(() => loadAnalyticsPresets());
   const [savingPreset, setSavingPreset] = useState(false);
   const [presetNameInput, setPresetNameInput] = useState('');
+  const [metricSnapshots, setMetricSnapshots] = useState<MetricSnapshotEntry[]>(() =>
+    loadMetricSnapshots(),
+  );
   const outlierTableRef = useRef<HTMLDivElement | null>(null);
   const [compareDatasetId, setCompareDatasetId] = useState<string>(() => {
     const other = datasets.find((d) => d.id !== dataset.id);
     return other ? other.id : dataset.id;
   });
+
+  useEffect(() => {
+    const syncSnapshots = () => setMetricSnapshots(loadMetricSnapshots());
+    window.addEventListener('ta-snapshots-updated', syncSnapshots);
+    window.addEventListener('storage', syncSnapshots);
+    return () => {
+      window.removeEventListener('ta-snapshots-updated', syncSnapshots);
+      window.removeEventListener('storage', syncSnapshots);
+    };
+  }, []);
 
   useEffect(() => {
     setSelectedBin(null);
@@ -1019,6 +1035,47 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
             </div>
           )}
         </div>
+
+        <SnapshotProjectionChart
+          snapshots={metricSnapshots}
+          activeDatasetId={dataset.id}
+          activeDatasetName={dataset.name}
+          canCaptureCurrent={Boolean(filteredStats)}
+          onCaptureCurrent={() => {
+            if (!filteredStats) return;
+            const outVals = activeRecords
+              .map((r) => r.views)
+              .filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0)
+              .sort((a, b) => a - b);
+            const now = new Date();
+            const entry: MetricSnapshotEntry = {
+              id: `snap-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              datasetId: dataset.id,
+              datasetName: dataset.name,
+              label: `${now.toISOString().slice(0, 10)} (${dataset.name.slice(0, 20)})`,
+              capturedAt: now.toISOString(),
+              count: filteredStats.count,
+              mean: filteredStats.mean,
+              median: filteredStats.median,
+              std: filteredStats.std,
+              q1: filteredStats.q1,
+              q3: filteredStats.q3,
+              iqr: filteredStats.iqr,
+              outlierPct: filteredStats.outliers.outlierPercentage,
+              ...(outVals.length > 0
+                ? {
+                    outcomeLabel: dataset.quality.outcomeColumn || 'views',
+                    medianOutcome: computeQuantileFromSorted(outVals, 0.5),
+                    meanOutcome: outVals.reduce((a, b) => a + b, 0) / outVals.length,
+                  }
+                : {}),
+            };
+            const next = [entry, ...metricSnapshots].slice(0, 100);
+            setMetricSnapshots(next);
+            saveMetricSnapshots(next);
+            onNotify('success', `Captured snapshot "${entry.label}"`);
+          }}
+        />
       </section>
 
       {/* Outcome Correlation & Scatter Analysis */}

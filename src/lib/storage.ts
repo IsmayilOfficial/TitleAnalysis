@@ -366,6 +366,9 @@ export function loadMetricSnapshots(): MetricSnapshotEntry[] {
 export function saveMetricSnapshots(entries: MetricSnapshotEntry[]): void {
   try {
     localStorage.setItem(METRIC_SNAPSHOTS_KEY, JSON.stringify(entries.slice(0, 100)));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('ta-snapshots-updated'));
+    }
   } catch {
     // ignore
   }
