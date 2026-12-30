@@ -30,6 +30,12 @@ import {
   runPatternOutcomeRegression,
   runPostHocPairwiseTests,
 } from '../lib/advancedStats';
+import {
+  compareTopVsBottomPerformers,
+  computeFeatureCorrelationMatrix,
+  computeOutcomePareto,
+} from '../lib/cohortAnalysis';
+import { loadAbExperiments } from '../lib/storage';
 import { analyzeReadability, scoreTitleWithConfig } from '../lib/titleScoring';
 import {
   exportHistogramBinsCsv,
@@ -194,6 +200,31 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
     [comparisonEntries],
   );
 
+  const outcomeLabel = dataset.quality.outcomeColumn || 'views';
+
+  const pareto = useMemo(
+    () =>
+      outcomeCorrelation.hasOutcomes
+        ? computeOutcomePareto(dataset.records, outcomeLabel)
+        : null,
+    [dataset.records, outcomeLabel, outcomeCorrelation.hasOutcomes],
+  );
+
+  const correlationMatrix = useMemo(
+    () => computeFeatureCorrelationMatrix(dataset.records, outcomeLabel, 'spearman'),
+    [dataset.records, outcomeLabel],
+  );
+
+  const cohortComparison = useMemo(
+    () =>
+      outcomeCorrelation.hasOutcomes
+        ? compareTopVsBottomPerformers(dataset.records, outcomeLabel)
+        : null,
+    [dataset.records, outcomeLabel, outcomeCorrelation.hasOutcomes],
+  );
+
+  const abExperiments = useMemo(() => loadAbExperiments(), []);
+
   const generatedTimestamp = useMemo(() => new Date().toLocaleString(), []);
 
   const togglePdfSection = (key: keyof PdfSectionOptions) => {
@@ -305,6 +336,36 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       available: postHoc !== null,
       hint: 'Requires 3+ datasets',
     },
+    {
+      key: 'paretoChart',
+      label: 'Pareto Concentration PNG',
+      available: pareto !== null,
+      hint: 'Requires views/outcome column',
+    },
+    {
+      key: 'correlationMatrixChart',
+      label: 'Correlation Matrix PNG',
+      available: correlationMatrix !== null,
+      hint: 'Requires text records',
+    },
+    {
+      key: 'cohortComparisonChart',
+      label: 'Top vs Bottom 25% Cohort PNG',
+      available: cohortComparison !== null,
+      hint: 'Requires views/outcome column',
+    },
+    {
+      key: 'datasetNotesAndTags',
+      label: 'Dataset Notes & Tags',
+      available: Boolean(dataset.notes?.trim() || (dataset.tags && dataset.tags.length > 0)),
+      hint: 'No notes or tags saved',
+    },
+    {
+      key: 'abExperimentLog',
+      label: 'Live A/B Experiment Log',
+      available: abExperiments.length > 0,
+      hint: 'No A/B experiments logged',
+    },
   ];
 
   const enabledSectionCount = pdfSectionDefs.filter(
@@ -361,6 +422,10 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                   regression,
                   omnibus,
                   postHoc,
+                  pareto,
+                  correlationMatrix,
+                  cohortComparison,
+                  abExperiments,
                   scoredVariations,
                   comparisonEntries,
                   sections: pdfSections,
@@ -435,6 +500,11 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                       hypothesisTests: false,
                       omnibusTests: false,
                       postHocTests: false,
+                      paretoChart: false,
+                      correlationMatrixChart: false,
+                      cohortComparisonChart: false,
+                      datasetNotesAndTags: false,
+                      abExperimentLog: false,
                     })
                   }
                   className="text-slate-600 dark:text-slate-400 hover:underline cursor-pointer"

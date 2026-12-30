@@ -5,6 +5,7 @@ import {
   Film,
   Globe,
   ImagePlus,
+  LayoutGrid,
   Monitor,
   Search,
   Smartphone,
@@ -17,9 +18,10 @@ import { PIXEL_SURFACES, truncateByPixelWidth } from '../../lib/pixelTruncation'
 interface YouTubePreviewCardProps {
   title: string;
   datasetMedian?: number | null;
+  neighborTitles?: string[];
 }
 
-type SurfaceFilter = 'all' | 'desktop' | 'mobile' | 'shorts' | 'search' | 'google' | 'watch';
+type SurfaceFilter = 'all' | 'feed' | 'desktop' | 'mobile' | 'shorts' | 'search' | 'google' | 'watch';
 type PreviewTheme = 'light' | 'dark';
 
 const YOUTUBE_MAX_TITLE_LENGTH = 100;
@@ -27,6 +29,7 @@ const YOUTUBE_MAX_TITLE_LENGTH = 100;
 export const YouTubePreviewCard: React.FC<YouTubePreviewCardProps> = ({
   title,
   datasetMedian,
+  neighborTitles = [],
 }) => {
   const [surface, setSurface] = useState<SurfaceFilter>('all');
   const [previewTheme, setPreviewTheme] = useState<PreviewTheme>('dark');
@@ -92,12 +95,21 @@ export const YouTubePreviewCard: React.FC<YouTubePreviewCardProps> = ({
     .map((part) => part[0]?.toUpperCase() ?? '')
     .join('');
 
+  const showFeed = surface === 'feed';
   const showDesktop = surface === 'all' || surface === 'desktop';
   const showMobile = surface === 'all' || surface === 'mobile';
   const showShorts = surface === 'all' || surface === 'shorts';
   const showSearch = surface === 'all' || surface === 'search';
   const showGoogle = surface === 'all' || surface === 'google';
   const showWatch = surface === 'all' || surface === 'watch';
+
+  const feedNeighbors = useMemo(() => {
+    const clean = neighborTitles.filter(Boolean).slice(0, 5);
+    while (clean.length < 5) {
+      clean.push(`Reference Feed Video Slot #${clean.length + 1}`);
+    }
+    return clean;
+  }, [neighborTitles]);
 
   return (
     <section className="surface-card rounded-xl p-6 space-y-5">
@@ -120,6 +132,7 @@ export const YouTubePreviewCard: React.FC<YouTubePreviewCardProps> = ({
             {(
               [
                 { id: 'all', label: 'All' },
+                { id: 'feed', label: 'Feed Grid' },
                 { id: 'desktop', label: 'Desktop' },
                 { id: 'mobile', label: 'Mobile' },
                 { id: 'shorts', label: 'Shorts' },
@@ -295,6 +308,100 @@ export const YouTubePreviewCard: React.FC<YouTubePreviewCardProps> = ({
 
       {/* Multi-Surface Realistic Cards */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        {/* Crowded 3-Column YouTube Feed Grid */}
+        {showFeed && (
+          <div className={`rounded-xl border p-5 space-y-4 lg:col-span-12 ${frameClass}`}>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <span className={`inline-flex items-center gap-1.5 font-medium ${metaTextClass}`}>
+                <LayoutGrid className="w-3.5 h-3.5" />
+                Crowded YouTube Home Feed Simulation (3-Column)
+              </span>
+              <span className={`font-mono ${metaTextClass}`}>
+                Compare scanability alongside {neighborTitles.length > 0 ? 'dataset' : 'neutral'} neighbor titles
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {[
+                { kind: 'neighbor' as const, title: feedNeighbors[0], slot: 0 },
+                { kind: 'draft' as const, title: desktopCheck.previewText, slot: 1 },
+                { kind: 'neighbor' as const, title: feedNeighbors[1], slot: 2 },
+                { kind: 'neighbor' as const, title: feedNeighbors[2], slot: 3 },
+                { kind: 'neighbor' as const, title: feedNeighbors[3], slot: 4 },
+                { kind: 'neighbor' as const, title: feedNeighbors[4], slot: 5 },
+              ].map((card) => {
+                const isDraft = card.kind === 'draft';
+                const truncatedNeighbor = isDraft
+                  ? card.title
+                  : truncateByPixelWidth(card.title, desktopCheck.spec).previewText;
+                return (
+                  <div
+                    key={card.slot}
+                    className={`rounded-xl p-2 transition-all ${
+                      isDraft
+                        ? 'ring-2 ring-indigo-500/80 bg-indigo-500/5'
+                        : 'opacity-75'
+                    }`}
+                  >
+                    <div
+                      className={`aspect-video w-full rounded-lg border relative overflow-hidden flex items-center justify-center ${
+                        isDraft
+                          ? `bg-gradient-to-br ${thumbBgClass}`
+                          : previewTheme === 'dark'
+                            ? 'bg-neutral-800 border-white/5'
+                            : 'bg-slate-200 border-slate-300/60'
+                      }`}
+                    >
+                      {isDraft && thumbnailUrl ? (
+                        <img
+                          src={thumbnailUrl}
+                          alt="Draft thumbnail in feed grid"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <Tv2 className={`w-5 h-5 opacity-35 ${metaTextClass}`} />
+                      )}
+                      {isDraft && (
+                        <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[9px] font-semibold uppercase tracking-wide">
+                          Your Draft
+                        </span>
+                      )}
+                      <span className="absolute bottom-1.5 right-1.5 px-1 py-0.5 rounded bg-black/80 text-white text-[9px] font-mono">
+                        16:9
+                      </span>
+                    </div>
+                    <div className="mt-2.5 flex items-start gap-2">
+                      <div
+                        className={`w-7 h-7 rounded-full shrink-0 flex items-center justify-center text-[10px] font-semibold ${
+                          isDraft
+                            ? avatarBgClass
+                            : previewTheme === 'dark'
+                              ? 'bg-neutral-700 text-neutral-300'
+                              : 'bg-slate-300 text-slate-700'
+                        }`}
+                      >
+                        {isDraft ? initials : `C${card.slot + 1}`}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[13px] font-semibold leading-[18px] break-words">
+                          {truncatedNeighbor}
+                        </div>
+                        <p className={`mt-0.5 text-[11px] truncate ${metaTextClass}`}>
+                          {isDraft
+                            ? `${channelName.trim() || 'Your Channel'} · Draft preview`
+                            : neighborTitles.length > 0
+                              ? 'Dataset neighbor title'
+                              : 'Feed slot'}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Desktop Home Feed Card */}
         {showDesktop && (
           <div

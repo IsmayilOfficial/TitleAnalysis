@@ -524,6 +524,10 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
       <YouTubePreviewCard
         title={draftTitle}
         datasetMedian={stats?.median ?? null}
+        neighborTitles={dataset.records
+          .filter((r) => r.title.trim().toLowerCase() !== draftTitle.trim().toLowerCase())
+          .slice(0, 5)
+          .map((r) => r.title)}
       />
 
       {/* Similar-Title Outcome Benchmarks */}

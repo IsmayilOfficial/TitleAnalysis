@@ -1,8 +1,12 @@
 import {
   AbExperimentEntry,
   AnalystMessage,
+  AnalyticsFilterPreset,
   AppSettings,
+  BrandVoiceRules,
   DatasetEntry,
+  ExplorerFilterPreset,
+  MetricSnapshotEntry,
   SavedTitleCollection,
   TitleHistoryEntry,
   TitleScoringWeights,
@@ -19,6 +23,19 @@ const COLLECTIONS_KEY = 'ta_studio_collections_v1';
 const SCORING_WEIGHTS_KEY = 'ta_studio_scoring_weights_v1';
 const AB_EXPERIMENTS_KEY = 'ta_studio_ab_experiments_v1';
 const ANALYST_HISTORY_KEY = 'ta_studio_analyst_history_v1';
+const BRAND_VOICE_KEY = 'ta_studio_brand_voice_v1';
+const ANALYTICS_PRESETS_KEY = 'ta_studio_analytics_presets_v1';
+const EXPLORER_PRESETS_KEY = 'ta_studio_explorer_presets_v1';
+const METRIC_SNAPSHOTS_KEY = 'ta_studio_metric_snapshots_v1';
+
+export const DEFAULT_BRAND_VOICE: BrandVoiceRules = {
+  bannedWords: [],
+  requiredKeyword: '',
+  channelSuffix: '',
+  maxChars: 70,
+  avoidAllCaps: false,
+  avoidExclamation: false,
+};
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'system',
@@ -279,3 +296,77 @@ export function saveAnalystHistory(datasetId: string, messages: AnalystMessage[]
   }
 }
 
+export function loadBrandVoiceRules(): BrandVoiceRules {
+  try {
+    const raw = localStorage.getItem(BRAND_VOICE_KEY);
+    if (!raw) return DEFAULT_BRAND_VOICE;
+    return { ...DEFAULT_BRAND_VOICE, ...JSON.parse(raw) };
+  } catch {
+    return DEFAULT_BRAND_VOICE;
+  }
+}
+
+export function saveBrandVoiceRules(rules: BrandVoiceRules): void {
+  try {
+    localStorage.setItem(BRAND_VOICE_KEY, JSON.stringify(rules));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadAnalyticsPresets(): AnalyticsFilterPreset[] {
+  try {
+    const raw = localStorage.getItem(ANALYTICS_PRESETS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveAnalyticsPresets(presets: AnalyticsFilterPreset[]): void {
+  try {
+    localStorage.setItem(ANALYTICS_PRESETS_KEY, JSON.stringify(presets.slice(0, 30)));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadExplorerPresets(): ExplorerFilterPreset[] {
+  try {
+    const raw = localStorage.getItem(EXPLORER_PRESETS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveExplorerPresets(presets: ExplorerFilterPreset[]): void {
+  try {
+    localStorage.setItem(EXPLORER_PRESETS_KEY, JSON.stringify(presets.slice(0, 30)));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadMetricSnapshots(): MetricSnapshotEntry[] {
+  try {
+    const raw = localStorage.getItem(METRIC_SNAPSHOTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveMetricSnapshots(entries: MetricSnapshotEntry[]): void {
+  try {
+    localStorage.setItem(METRIC_SNAPSHOTS_KEY, JSON.stringify(entries.slice(0, 100)));
+  } catch {
+    // ignore
+  }
+}

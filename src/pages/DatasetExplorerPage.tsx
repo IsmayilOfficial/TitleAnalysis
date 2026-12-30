@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Bookmark,
   Check,
   CheckCircle2,
   Database,
@@ -18,7 +19,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { DatasetEntry, FullStats, PageId } from '../types/analysis';
+import { DatasetEntry, ExplorerFilterPreset, FullStats, PageId } from '../types/analysis';
 import {
   DeduplicationStrategy,
   MAX_CSV_ROWS,
@@ -40,6 +41,8 @@ import {
   exportSampleYouTubeCsv,
 } from '../lib/exportUtils';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
+import { MetricSnapshotsCard } from '../components/explorer/MetricSnapshotsCard';
+import { loadExplorerPresets, saveExplorerPresets } from '../lib/storage';
 
 interface StagedCsv {
   fileName: string;
@@ -105,6 +108,53 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
   const [sliceStripTags, setSliceStripTags] = useState(false);
   const [sliceDeduplicate, setSliceDeduplicate] = useState(false);
   const [sliceName, setSliceName] = useState('');
+  const [explorerPresets, setExplorerPresets] = useState<ExplorerFilterPreset[]>(() =>
+    loadExplorerPresets(),
+  );
+  const [savingPreset, setSavingPreset] = useState(false);
+  const [presetNameInput, setPresetNameInput] = useState('');
+
+  const handleSaveExplorerPreset = () => {
+    const name = presetNameInput.trim();
+    if (!name) return;
+    const preset: ExplorerFilterPreset = {
+      id: `ep-${Date.now()}`,
+      name,
+      globalSearch,
+      sliceKeyword,
+      sliceMinLen,
+      sliceMaxLen,
+      sliceExcludeOutliers,
+      sliceTrimWhitespace,
+      sliceStripTags,
+      sliceDeduplicate,
+      createdAt: new Date().toISOString(),
+    };
+    const next = [preset, ...explorerPresets].slice(0, 30);
+    setExplorerPresets(next);
+    saveExplorerPresets(next);
+    setPresetNameInput('');
+    setSavingPreset(false);
+    onNotify('success', `Saved Explorer preset "${name}"`);
+  };
+
+  const applyExplorerPreset = (p: ExplorerFilterPreset) => {
+    onGlobalSearchChange(p.globalSearch);
+    setSliceKeyword(p.sliceKeyword);
+    setSliceMinLen(p.sliceMinLen);
+    setSliceMaxLen(p.sliceMaxLen);
+    setSliceExcludeOutliers(p.sliceExcludeOutliers);
+    setSliceTrimWhitespace(p.sliceTrimWhitespace);
+    setSliceStripTags(p.sliceStripTags);
+    setSliceDeduplicate(p.sliceDeduplicate);
+    onNotify('info', `Applied Explorer preset "${p.name}"`);
+  };
+
+  const deleteExplorerPreset = (id: string) => {
+    const next = explorerPresets.filter((p) => p.id !== id);
+    setExplorerPresets(next);
+    saveExplorerPresets(next);
+  };
 
   // Merge state
   const [mergeSourceA, setMergeSourceA] = useState<string>(() => datasets[0]?.id ?? '');
@@ -1084,6 +1134,79 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
             </div>
           </div>
 
+          {/* Saved Explorer Presets */}
+          <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs">
+            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              <Bookmark className="w-3 h-3" />
+              Presets:
+            </span>
+            {explorerPresets.map((p) => (
+              <span
+                key={p.id}
+                className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 pl-2 pr-1 py-0.5 text-[11px]"
+              >
+                <button
+                  type="button"
+                  onClick={() => applyExplorerPreset(p)}
+                  className="font-medium text-slate-700 dark:text-slate-200 hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer"
+                >
+                  {p.name}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => deleteExplorerPreset(p.id)}
+                  aria-label={`Delete preset ${p.name}`}
+                  className="text-slate-400 hover:text-rose-500 p-0.5 cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            ))}
+            {savingPreset ? (
+              <div className="inline-flex items-center gap-1">
+                <input
+                  type="text"
+                  value={presetNameInput}
+                  onChange={(e) => setPresetNameInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleSaveExplorerPreset();
+                    }
+                  }}
+                  placeholder="Preset name..."
+                  autoFocus
+                  className="w-32 px-2 py-0.5 text-[11px] bg-white dark:bg-slate-900 border border-indigo-300 dark:border-indigo-700 rounded text-slate-900 dark:text-slate-100"
+                />
+                <button
+                  type="button"
+                  onClick={handleSaveExplorerPreset}
+                  className="px-2 py-0.5 text-[11px] font-medium bg-indigo-600 hover:bg-indigo-700 text-white rounded cursor-pointer"
+                >
+                  Save
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSavingPreset(false);
+                    setPresetNameInput('');
+                  }}
+                  className="px-1 text-[11px] text-slate-500 cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setSavingPreset(true)}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-dashed border-indigo-300 dark:border-indigo-700 text-[11px] font-medium text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 cursor-pointer"
+              >
+                + Save current
+              </button>
+            )}
+          </div>
+
           <form onSubmit={handleSaveSlicedDataset} className="mt-4 space-y-4 text-xs">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <label className="space-y-1">
@@ -1314,6 +1437,13 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
           </form>
         </section>
       </div>
+
+      {/* Dataset Metric Snapshots */}
+      <MetricSnapshotsCard
+        dataset={activeDataset}
+        stats={stats}
+        onNotify={onNotify}
+      />
 
       {/* Active Dataset Records & Validation Inspector */}
       <section className="surface-card rounded-xl p-6">

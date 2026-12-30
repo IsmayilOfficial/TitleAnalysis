@@ -1,12 +1,16 @@
 import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
+  Download,
+  FileText,
   Plus,
   RefreshCw,
+  Sliders,
   Sparkles,
   Wand2,
 } from 'lucide-react';
 import {
+  BrandVoiceRules,
   DatasetEntry,
   FullStats,
   KeywordIntelligenceResult,
@@ -17,6 +21,15 @@ import {
   generatePatternTitleVariations,
   rankHighPerformingPatterns,
 } from '../../lib/titleGenerator';
+import {
+  DEFAULT_BRAND_VOICE,
+  loadBrandVoiceRules,
+  saveBrandVoiceRules,
+} from '../../lib/storage';
+import {
+  exportGeneratedVariationsCsv,
+  exportGeneratedVariationsMarkdown,
+} from '../../lib/exportUtils';
 
 interface PatternVariationGeneratorCardProps {
   draftTitle: string;
@@ -57,8 +70,29 @@ export const PatternVariationGeneratorCard: React.FC<PatternVariationGeneratorCa
   const [selectedPatternIds, setSelectedPatternIds] = useState<string[] | null>(null);
   const [seed, setSeed] = useState(0);
   const [generated, setGenerated] = useState<GeneratedTitleVariation[]>([]);
+  const [brandVoice, setBrandVoice] = useState<BrandVoiceRules>(() => loadBrandVoiceRules());
+  const [bannedInput, setBannedInput] = useState<string>(() =>
+    loadBrandVoiceRules().bannedWords.join(', '),
+  );
+  const [voiceOpen, setVoiceOpen] = useState(false);
 
   const activePatternIds = selectedPatternIds ?? recommendedIds;
+
+  const updateBrandVoice = (patch: Partial<BrandVoiceRules>) => {
+    setBrandVoice((prev) => {
+      const next = { ...prev, ...patch };
+      saveBrandVoiceRules(next);
+      return next;
+    });
+  };
+
+  const hasActiveVoiceRules =
+    brandVoice.bannedWords.length > 0 ||
+    brandVoice.requiredKeyword.trim() !== '' ||
+    brandVoice.channelSuffix.trim() !== '' ||
+    brandVoice.maxChars < 100 ||
+    brandVoice.avoidAllCaps ||
+    brandVoice.avoidExclamation;
 
   const togglePattern = (id: string) => {
     setSelectedPatternIds((prev) => {
@@ -84,6 +118,7 @@ export const PatternVariationGeneratorCard: React.FC<PatternVariationGeneratorCa
       outcomeLabel,
       seed: nextSeed,
       count: 8,
+      brandVoice,
     });
     setSeed(nextSeed);
     setGenerated(list);
@@ -137,17 +172,159 @@ export const PatternVariationGeneratorCard: React.FC<PatternVariationGeneratorCa
           </div>
         </div>
 
-        {generated.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-auto">
           <button
             type="button"
-            onClick={handleAddAll}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 rounded-lg hover:bg-indigo-100 dark:hover:bg-indigo-900/60 cursor-pointer shrink-0 self-start sm:self-auto"
+            onClick={() => setVoiceOpen((v) => !v)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border cursor-pointer ${
+              hasActiveVoiceRules
+                ? 'text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 border-indigo-200 dark:border-indigo-800'
+                : 'text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+            }`}
           >
-            <Plus className="w-3.5 h-3.5" />
-            Add All to Comparison
+            <Sliders className="w-3.5 h-3.5" />
+            Brand Voice{hasActiveVoiceRules ? ' (Active)' : ''}
           </button>
-        )}
+
+          {generated.length > 0 && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  exportGeneratedVariationsCsv(generated, dataset.name);
+                  onNotify('Exported generated variations CSV');
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  exportGeneratedVariationsMarkdown(generated, dataset.name);
+                  onNotify('Exported generated variations Markdown');
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                MD
+              </button>
+              <button
+                type="button"
+                onClick={handleAddAll}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 rounded-lg hover:bg-indigo-100 dark:hover:bg-indigo-900/60 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Add All
+              </button>
+            </>
+          )}
+        </div>
       </div>
+
+      {/* Collapsible Brand Voice Rules */}
+      {voiceOpen && (
+        <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 space-y-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold text-slate-800 dark:text-slate-200">
+              Custom Brand Voice Rules (saved locally)
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setBrandVoice(DEFAULT_BRAND_VOICE);
+                setBannedInput('');
+                saveBrandVoiceRules(DEFAULT_BRAND_VOICE);
+              }}
+              className="text-[11px] text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+            >
+              Reset Rules
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <label className="block">
+              <span className="text-slate-600 dark:text-slate-400">Banned words (comma-sep.)</span>
+              <input
+                type="text"
+                value={bannedInput}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setBannedInput(val);
+                  updateBrandVoice({
+                    bannedWords: val
+                      .split(',')
+                      .map((w) => w.trim())
+                      .filter(Boolean),
+                  });
+                }}
+                placeholder="e.g., insane, crazy, hack"
+                className="mt-1 w-full px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+              />
+            </label>
+
+            <label className="block">
+              <span className="text-slate-600 dark:text-slate-400">Required keyword</span>
+              <input
+                type="text"
+                value={brandVoice.requiredKeyword}
+                onChange={(e) => updateBrandVoice({ requiredKeyword: e.target.value })}
+                placeholder="e.g., React"
+                className="mt-1 w-full px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+              />
+            </label>
+
+            <label className="block">
+              <span className="text-slate-600 dark:text-slate-400">Channel suffix</span>
+              <input
+                type="text"
+                value={brandVoice.channelSuffix}
+                onChange={(e) => updateBrandVoice({ channelSuffix: e.target.value })}
+                placeholder="e.g., | DevLab"
+                className="mt-1 w-full px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+              />
+            </label>
+
+            <label className="block">
+              <span className="text-slate-600 dark:text-slate-400">Max length (chars)</span>
+              <input
+                type="number"
+                min={30}
+                max={100}
+                value={brandVoice.maxChars}
+                onChange={(e) =>
+                  updateBrandVoice({
+                    maxChars: Math.max(30, Math.min(100, Number(e.target.value) || 100)),
+                  })
+                }
+                className="mt-1 w-full px-2.5 py-1.5 font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+              />
+            </label>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4 pt-1">
+            <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-700 dark:text-slate-300">
+              <input
+                type="checkbox"
+                checked={brandVoice.avoidAllCaps}
+                onChange={(e) => updateBrandVoice({ avoidAllCaps: e.target.checked })}
+                className="accent-indigo-600"
+              />
+              Avoid ALL-CAPS words
+            </label>
+            <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-700 dark:text-slate-300">
+              <input
+                type="checkbox"
+                checked={brandVoice.avoidExclamation}
+                onChange={(e) => updateBrandVoice({ avoidExclamation: e.target.checked })}
+                className="accent-indigo-600"
+              />
+              Avoid exclamation marks (!)
+            </label>
+          </div>
+        </div>
+      )}
 
       {/* High-Performing Pattern Selector */}
       <div className="space-y-2">

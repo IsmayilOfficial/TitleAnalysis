@@ -1,4 +1,5 @@
 import {
+  BrandVoiceRules,
   FullStats,
   KeywordIntelligenceResult,
   TitleRecord,
@@ -254,6 +255,93 @@ export interface GenerateVariationsOptions {
   outcomeLabel?: string;
   seed?: number;
   count?: number;
+  brandVoice?: BrandVoiceRules;
+}
+
+function escapeRegex(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function applyBrandVoiceRules(
+  rawTitle: string,
+  rules?: BrandVoiceRules,
+): string | null {
+  let out = rawTitle.replace(/\s+/g, ' ').trim();
+  if (!out) return null;
+
+  const maxLimit = rules
+    ? Math.max(20, Math.min(100, Math.round(rules.maxChars || 100)))
+    : 100;
+
+  if (rules) {
+    // 1. Strip exclamation marks when disallowed
+    if (rules.avoidExclamation) {
+      out = out.replace(/!+/g, '').replace(/\s+/g, ' ').trim();
+    }
+
+    // 2. Soften ALL-CAPS emphasis words (3+ uppercase letters) when disallowed
+    if (rules.avoidAllCaps) {
+      out = out.replace(/\b([A-Z]{3,})\b/g, (m) => m.charAt(0) + m.slice(1).toLowerCase());
+    }
+
+    // 3. Remove banned words/phrases (case-insensitive)
+    for (const bannedRaw of rules.bannedWords) {
+      const banned = bannedRaw.trim();
+      if (!banned) continue;
+      const re = new RegExp(`\\b${escapeRegex(banned)}\\b`, 'gi');
+      out = out.replace(re, '').replace(/\s{2,}/g, ' ').trim();
+    }
+    // Clean dangling punctuation left after stripping banned words
+    out = out.replace(/^[:|\-\u2014,\s]+|[:|\-\u2014,\s]+$/g, '').trim();
+    if (!out) return null;
+
+    // 4. Reserve room for channel suffix when specified
+    const suffix = rules.channelSuffix.trim();
+    const needsSuffix = Boolean(suffix && !out.toLowerCase().includes(suffix.toLowerCase()));
+    const suffixReserve = needsSuffix ? [...` ${suffix}`].length : 0;
+    const bodyMax = suffixReserve < maxLimit - 8 ? maxLimit - suffixReserve : maxLimit;
+
+    // 5. Ensure required keyword is present if specified
+    const req = rules.requiredKeyword.trim();
+    if (req && !out.toLowerCase().includes(req.toLowerCase())) {
+      const candidateWithReq = `${out} — ${req}`;
+      if ([...candidateWithReq].length <= bodyMax) {
+        out = candidateWithReq;
+      } else {
+        const prefix = `${req}: ${out}`;
+        const trimmedPrefix = [...prefix];
+        out =
+          trimmedPrefix.length <= bodyMax
+            ? prefix
+            : trimmedPrefix.slice(0, bodyMax).join('').replace(/\s+\S*$/, '').trim() ||
+              trimmedPrefix.slice(0, bodyMax).join('').trim();
+      }
+    }
+
+    // 6. Clamp body to bodyMax before appending suffix so suffix is preserved
+    const bodyCps = [...out];
+    if (bodyCps.length > bodyMax) {
+      out =
+        bodyCps.slice(0, bodyMax).join('').replace(/\s+\S*$/, '').trim() ||
+        bodyCps.slice(0, bodyMax).join('').trim();
+      out = out.replace(/[:|\-\u2014,\s]+$/g, '').trim();
+    }
+
+    if (needsSuffix && suffixReserve < maxLimit - 8 && out) {
+      out = `${out} ${suffix}`;
+    }
+  }
+
+  // Final clamp to maxLimit (<= 100)
+  const cps = [...out];
+  if (cps.length > maxLimit) {
+    out = cps.slice(0, maxLimit).join('').replace(/\s+\S*$/, '').trim();
+    if (!out) {
+      out = cps.slice(0, maxLimit).join('').trim();
+    }
+  }
+
+  return out || null;
 }
 
 /**
@@ -273,6 +361,7 @@ export function generatePatternTitleVariations(
     outcomeLabel = 'views',
     seed = 0,
     count = 8,
+    brandVoice,
   } = options;
 
   const topic = cleanTopicPhrase(baseInput);
@@ -501,7 +590,9 @@ export function generatePatternTitleVariations(
 
   for (let i = 0; i < candidateSpecs.length; i++) {
     const spec = candidateSpecs[i];
-    const normalized = spec.title.trim();
+    const voiced = applyBrandVoiceRules(spec.title, brandVoice);
+    if (!voiced) continue;
+    const normalized = voiced.trim();
     const key = normalized.toLowerCase();
     if (!normalized || seen.has(key)) continue;
     seen.add(key);

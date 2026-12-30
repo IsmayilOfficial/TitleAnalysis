@@ -1,6 +1,7 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
+  AbExperimentEntry,
   DatasetEntry,
   FullStats,
   HistogramBin,
@@ -24,6 +25,11 @@ import {
   PostHocResult,
 } from './advancedStats';
 import { PublishingHeatmapResult } from './trendAnalysis';
+import {
+  FeatureCorrelationMatrixResult,
+  OutcomeParetoResult,
+  TopVsBottomComparison,
+} from './cohortAnalysis';
 
 export interface PdfSectionOptions {
   metadata: boolean;
@@ -46,6 +52,11 @@ export interface PdfSectionOptions {
   hypothesisTests: boolean;
   omnibusTests: boolean;
   postHocTests: boolean;
+  paretoChart: boolean;
+  correlationMatrixChart: boolean;
+  cohortComparisonChart: boolean;
+  datasetNotesAndTags: boolean;
+  abExperimentLog: boolean;
 }
 
 export const DEFAULT_PDF_SECTIONS: PdfSectionOptions = {
@@ -69,6 +80,11 @@ export const DEFAULT_PDF_SECTIONS: PdfSectionOptions = {
   hypothesisTests: true,
   omnibusTests: true,
   postHocTests: true,
+  paretoChart: true,
+  correlationMatrixChart: true,
+  cohortComparisonChart: true,
+  datasetNotesAndTags: true,
+  abExperimentLog: true,
 };
 
 export interface PdfReportInput {
@@ -84,6 +100,10 @@ export interface PdfReportInput {
   regression?: MultipleRegressionResult | null;
   omnibus?: OmnibusComparisonResult | null;
   postHoc?: PostHocResult | null;
+  pareto?: OutcomeParetoResult | null;
+  correlationMatrix?: FeatureCorrelationMatrixResult | null;
+  cohortComparison?: TopVsBottomComparison | null;
+  abExperiments?: AbExperimentEntry[];
   scoredVariations: Array<{
     analysis: SingleTitleAnalysis;
     readability: ReadabilityAnalysis;
@@ -1160,6 +1180,259 @@ function renderMultiBoxPlotPngDataUrl(
   return canvas.toDataURL('image/png');
 }
 
+function renderParetoPngDataUrl(pareto: OutcomeParetoResult): string | null {
+  if (typeof document === 'undefined' || pareto.points.length < 2) return null;
+  const width = 1200;
+  const height = 420;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, width, height);
+  ctx.strokeStyle = '#e2e8f0';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(1, 1, width - 2, height - 2);
+
+  ctx.fillStyle = '#0f172a';
+  ctx.font = 'bold 20px system-ui, -apple-system, sans-serif';
+  ctx.fillText(
+    sanitizePdfText(
+      `Outcome Concentration (Pareto) — Gini ${pareto.gini.toFixed(3)} · Top 20% = ${pareto.top20SharePct.toFixed(1)}%`,
+    ),
+    32,
+    36,
+  );
+
+  const padL = 82;
+  const padR = 40;
+  const padT = 62;
+  const padB = 56;
+  const plotW = width - padL - padR;
+  const plotH = height - padT - padB;
+  const toX = (pct: number) => padL + (pct / 100) * plotW;
+  const toY = (pct: number) => padT + plotH - (pct / 100) * plotH;
+
+  // Grid & axes
+  for (let p = 0; p <= 100; p += 25) {
+    ctx.strokeStyle = p === 0 ? '#94a3b8' : '#e2e8f0';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(padL, toY(p));
+    ctx.lineTo(width - padR, toY(p));
+    ctx.stroke();
+
+    ctx.fillStyle = '#64748b';
+    ctx.font = '13px monospace';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`${p}%`, padL - 10, toY(p));
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillText(`${p}%`, toX(p), padT + plotH + 10);
+  }
+
+  // Equality diagonal
+  ctx.strokeStyle = '#94a3b8';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([7, 5]);
+  ctx.beginPath();
+  ctx.moveTo(toX(0), toY(0));
+  ctx.lineTo(toX(100), toY(100));
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Pareto curve fill + stroke
+  ctx.beginPath();
+  ctx.moveTo(toX(0), toY(0));
+  for (const pt of pareto.points) {
+    ctx.lineTo(toX(pt.pctTitles), toY(pt.pctOutcome));
+  }
+  ctx.lineTo(toX(100), toY(0));
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(79, 70, 229, 0.14)';
+  ctx.fill();
+
+  ctx.beginPath();
+  pareto.points.forEach((pt, idx) => {
+    if (idx === 0) ctx.moveTo(toX(pt.pctTitles), toY(pt.pctOutcome));
+    else ctx.lineTo(toX(pt.pctTitles), toY(pt.pctOutcome));
+  });
+  ctx.strokeStyle = '#4f46e5';
+  ctx.lineWidth = 3.5;
+  ctx.stroke();
+
+  // Top 20% guide
+  ctx.strokeStyle = '#10b981';
+  ctx.lineWidth = 1.8;
+  ctx.setLineDash([5, 4]);
+  ctx.beginPath();
+  ctx.moveTo(toX(20), toY(0));
+  ctx.lineTo(toX(20), toY(pareto.top20SharePct));
+  ctx.lineTo(toX(0), toY(pareto.top20SharePct));
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  ctx.fillStyle = '#334155';
+  ctx.font = 'bold 14px system-ui, -apple-system, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('Cumulative Share of Titles (Ranked Highest to Lowest)', padL + plotW / 2, height - 18);
+
+  return canvas.toDataURL('image/png');
+}
+
+function renderCorrelationMatrixPngDataUrl(
+  matrixResult: FeatureCorrelationMatrixResult,
+): string | null {
+  if (typeof document === 'undefined' || matrixResult.features.length < 2) return null;
+  const k = matrixResult.features.length;
+  const width = 1100;
+  const height = 560;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, width, height);
+  ctx.strokeStyle = '#e2e8f0';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(1, 1, width - 2, height - 2);
+
+  ctx.fillStyle = '#0f172a';
+  ctx.font = 'bold 20px system-ui, -apple-system, sans-serif';
+  ctx.fillText(
+    `Feature Correlation Matrix (${matrixResult.method === 'spearman' ? 'Spearman rho' : 'Pearson r'}, n=${matrixResult.n.toLocaleString()})`,
+    32,
+    36,
+  );
+
+  const padL = 175;
+  const padT = 86;
+  const gridW = width - padL - 60;
+  const gridH = height - padT - 34;
+  const cellW = gridW / k;
+  const cellH = gridH / k;
+
+  ctx.font = 'bold 13px system-ui, -apple-system, sans-serif';
+  for (let i = 0; i < k; i++) {
+    ctx.fillStyle = '#334155';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.fillText(sanitizePdfText(matrixResult.features[i].shortLabel), padL + i * cellW + cellW / 2, padT - 10);
+
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(sanitizePdfText(matrixResult.features[i].label), padL - 12, padT + i * cellH + cellH / 2);
+
+    for (let j = 0; j < k; j++) {
+      const val = matrixResult.matrix[i]?.[j];
+      const x = padL + j * cellW + 2;
+      const y = padT + i * cellH + 2;
+      if (val === null || val === undefined || Number.isNaN(val)) {
+        ctx.fillStyle = '#f1f5f9';
+        ctx.fillRect(x, y, cellW - 4, cellH - 4);
+        ctx.fillStyle = '#94a3b8';
+      } else {
+        const mag = Math.min(1, Math.abs(val));
+        ctx.fillStyle =
+          val >= 0
+            ? `rgba(79, 70, 229, ${(0.08 + mag * 0.78).toFixed(2)})`
+            : `rgba(225, 29, 72, ${(0.08 + mag * 0.78).toFixed(2)})`;
+        ctx.fillRect(x, y, cellW - 4, cellH - 4);
+        ctx.fillStyle = mag > 0.55 ? '#ffffff' : '#1e293b';
+      }
+      ctx.font = 'bold 13px monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(
+        val === null || val === undefined ? '—' : val.toFixed(2),
+        x + (cellW - 4) / 2,
+        y + (cellH - 4) / 2,
+      );
+    }
+  }
+
+  return canvas.toDataURL('image/png');
+}
+
+function renderCohortDeltasPngDataUrl(
+  cohort: TopVsBottomComparison,
+): string | null {
+  if (typeof document === 'undefined' || cohort.patternDeltas.length === 0) return null;
+  const width = 1200;
+  const height = 400;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, width, height);
+  ctx.strokeStyle = '#e2e8f0';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(1, 1, width - 2, height - 2);
+
+  ctx.fillStyle = '#0f172a';
+  ctx.font = 'bold 20px system-ui, -apple-system, sans-serif';
+  ctx.fillText(
+    sanitizePdfText(
+      `Top 25% vs Bottom 25% ${cohort.outcomeLabel} — Pattern Prevalence Shift (pp)`,
+    ),
+    32,
+    36,
+  );
+
+  const items = cohort.patternDeltas;
+  const padL = 190;
+  const padR = 70;
+  const padT = 66;
+  const padB = 34;
+  const plotW = width - padL - padR;
+  const rowH = (height - padT - padB) / items.length;
+  const maxAbs = Math.max(10, ...items.map((i) => Math.abs(i.deltaPp)));
+  const zeroX = padL + plotW / 2;
+
+  ctx.strokeStyle = '#94a3b8';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(zeroX, padT - 4);
+  ctx.lineTo(zeroX, height - padB);
+  ctx.stroke();
+
+  items.forEach((item, idx) => {
+    const cy = padT + idx * rowH + rowH / 2;
+    const barH = Math.max(14, rowH * 0.56);
+    const barW = (Math.abs(item.deltaPp) / maxAbs) * (plotW / 2 - 20);
+    const bx = item.deltaPp >= 0 ? zeroX : zeroX - barW;
+
+    ctx.fillStyle = '#334155';
+    ctx.font = '14px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(sanitizePdfText(item.label), padL - 14, cy);
+
+    ctx.fillStyle = item.deltaPp >= 0 ? '#10b981' : '#f43f5e';
+    ctx.fillRect(bx, cy - barH / 2, Math.max(2, barW), barH);
+
+    ctx.fillStyle = item.deltaPp >= 0 ? '#047857' : '#be123c';
+    ctx.font = 'bold 13px monospace';
+    ctx.textAlign = item.deltaPp >= 0 ? 'left' : 'right';
+    ctx.fillText(
+      `${item.deltaPp >= 0 ? '+' : ''}${item.deltaPp.toFixed(1)} pp`,
+      item.deltaPp >= 0 ? bx + barW + 8 : bx - 8,
+      cy,
+    );
+  });
+
+  return canvas.toDataURL('image/png');
+}
+
 export function buildStatisticalPdfDocument(input: PdfReportInput): jsPDF {
   const {
     dataset,
@@ -2213,6 +2486,102 @@ export function buildStatisticalPdfDocument(input: PdfReportInput): jsPDF {
     y = ensureRoom(doc, y, wrappedPh.length * 3.6 + 4);
     doc.text(wrappedPh, 14, y);
     y += wrappedPh.length * 3.6 + 6;
+  }
+
+  // Round 9: Pareto Concentration Chart PNG
+  if (sections.paretoChart && input.pareto) {
+    const paretoPng = renderParetoPngDataUrl(input.pareto);
+    if (paretoPng) {
+      y = ensureRoom(doc, y, 78);
+      y = drawSectionHeading(doc, `${sectionNum}. Outcome Concentration (Pareto & Gini)`, y);
+      sectionNum++;
+      doc.addImage(paretoPng, 'PNG', 14, y, 182, 63.7);
+      y += 69;
+    }
+  }
+
+  // Round 9: Feature Correlation Matrix PNG
+  if (sections.correlationMatrixChart && input.correlationMatrix) {
+    const matrixPng = renderCorrelationMatrixPngDataUrl(input.correlationMatrix);
+    if (matrixPng) {
+      y = ensureRoom(doc, y, 108);
+      y = drawSectionHeading(doc, `${sectionNum}. Feature Correlation Matrix`, y);
+      sectionNum++;
+      doc.addImage(matrixPng, 'PNG', 14, y, 182, 92.6);
+      y += 98;
+    }
+  }
+
+  // Round 9: Top 25% vs Bottom 25% Cohort Comparison PNG
+  if (sections.cohortComparisonChart && input.cohortComparison) {
+    const cohortPng = renderCohortDeltasPngDataUrl(input.cohortComparison);
+    if (cohortPng) {
+      y = ensureRoom(doc, y, 76);
+      y = drawSectionHeading(doc, `${sectionNum}. Top 25% vs Bottom 25% Cohort Pattern Shift`, y);
+      sectionNum++;
+      doc.addImage(cohortPng, 'PNG', 14, y, 182, 60.7);
+      y += 66;
+    }
+  }
+
+  // Round 9: Dataset Notes & Tags
+  if (
+    sections.datasetNotesAndTags &&
+    ((dataset.notes && dataset.notes.trim().length > 0) || (dataset.tags && dataset.tags.length > 0))
+  ) {
+    y = drawSectionHeading(doc, `${sectionNum}. Dataset Notes & Tags`, y);
+    sectionNum++;
+    if (dataset.tags && dataset.tags.length > 0) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8);
+      doc.setTextColor(79, 70, 229);
+      doc.text(sanitizePdfText(`Tags: ${dataset.tags.join('  |  ')}`), 14, y + 1);
+      y += 6;
+    }
+    if (dataset.notes && dataset.notes.trim().length > 0) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+      doc.setTextColor(51, 65, 85);
+      const wrappedNotes = doc.splitTextToSize(sanitizePdfText(dataset.notes.trim()), 182);
+      y = ensureRoom(doc, y, wrappedNotes.length * 4 + 4);
+      doc.text(wrappedNotes, 14, y);
+      y += wrappedNotes.length * 4 + 5;
+    }
+  }
+
+  // Round 9: Live A/B Experiment Log Table
+  if (sections.abExperimentLog && input.abExperiments && input.abExperiments.length > 0) {
+    y = drawSectionHeading(doc, `${sectionNum}. Live A/B Title Experiment Log`, y);
+    sectionNum++;
+    autoTable(doc, {
+      startY: y,
+      margin: { left: 14, right: 14 },
+      head: [['Experiment', 'Variant A', 'Variant B', 'Status', 'Winner', 'CTR A / B']],
+      body: input.abExperiments.slice(0, 25).map((exp) => [
+        sanitizePdfText(`${exp.label} (${exp.startDate})`),
+        sanitizePdfText(exp.variantA),
+        sanitizePdfText(exp.variantB),
+        exp.status,
+        exp.winner ?? '-',
+        `${exp.ctrA !== undefined ? `${exp.ctrA.toFixed(1)}%` : '-'} / ${exp.ctrB !== undefined ? `${exp.ctrB.toFixed(1)}%` : '-'}`,
+      ]),
+      theme: 'striped',
+      styles: { fontSize: 6.9, cellPadding: 1.9, textColor: [30, 41, 59] },
+      headStyles: {
+        fillColor: [79, 70, 229],
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+      },
+      columnStyles: {
+        0: { cellWidth: 32 },
+        1: { cellWidth: 48 },
+        2: { cellWidth: 48 },
+        3: { cellWidth: 18 },
+        4: { cellWidth: 14 },
+        5: { cellWidth: 22 },
+      },
+    });
+    y = getLastTableY(doc, y + 25) + 6;
   }
 
   // Methodology & Caveat Box

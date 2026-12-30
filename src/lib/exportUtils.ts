@@ -720,3 +720,70 @@ export function exportAnalystChatMarkdown(
   triggerFileDownload(lines.join('\n'), filename, 'text/markdown;charset=utf-8;');
   return filename;
 }
+
+export interface ExportableGeneratedVariation {
+  title: string;
+  angle: string;
+  patternLabels: string[];
+  charCount: number;
+  readabilityScore: number;
+  intelligenceScore: number;
+  maxOverlapPct: number;
+  inIqrRange: boolean;
+  rationale: string;
+}
+
+export function exportGeneratedVariationsCsv(
+  rows: ExportableGeneratedVariation[],
+  datasetName: string,
+): string {
+  const lines = [
+    'rank,title,angle,patterns,characters,in_iqr_range,readability_score,intelligence_score,max_overlap_pct,rationale',
+    ...rows.map((r, idx) =>
+      [
+        idx + 1,
+        escapeCsvField(r.title),
+        escapeCsvField(r.angle),
+        escapeCsvField(r.patternLabels.join(' | ')),
+        r.charCount,
+        r.inIqrRange ? 'yes' : 'no',
+        r.readabilityScore,
+        r.intelligenceScore,
+        r.maxOverlapPct.toFixed(1),
+        escapeCsvField(r.rationale),
+      ].join(','),
+    ),
+  ];
+
+  const filename = `titleanalysis_generated_variations_${slugify(datasetName)}.csv`;
+  triggerFileDownload(lines.join('\n'), filename, 'text/csv;charset=utf-8;');
+  return filename;
+}
+
+export function exportGeneratedVariationsMarkdown(
+  rows: ExportableGeneratedVariation[],
+  datasetName: string,
+): string {
+  const lines: string[] = [
+    `# Generated Title Variations — ${datasetName}`,
+    '',
+    `_Exported from TitleAnalysis Studio on ${new Date().toLocaleString()}_`,
+    '',
+    '| # | Title | Angle | Score | Readability | Chars | Overlap |',
+    '| --- | --- | --- | ---: | ---: | ---: | ---: |',
+    ...rows.map(
+      (r, idx) =>
+        `| ${idx + 1} | ${r.title.replace(/\|/g, '\\|')} | ${r.angle} | ${r.intelligenceScore}/100 | ${r.readabilityScore} | ${r.charCount} | ${r.maxOverlapPct.toFixed(0)}% |`,
+    ),
+    '',
+    '## Pattern Rationale',
+    '',
+    ...rows.map((r, idx) => `${idx + 1}. **${r.title}** — ${r.rationale}`),
+    '',
+  ];
+
+  const filename = `titleanalysis_generated_variations_${slugify(datasetName)}.md`;
+  triggerFileDownload(lines.join('\n'), filename, 'text/markdown;charset=utf-8;');
+  return filename;
+}
+

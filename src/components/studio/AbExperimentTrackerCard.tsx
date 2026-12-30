@@ -1,7 +1,11 @@
-import React, { useEffect, useState } from 'react';
-import { FlaskConical, Plus, Trash2, Trophy } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Calculator, FlaskConical, Plus, Trash2, Trophy } from 'lucide-react';
 import { AbExperimentEntry } from '../../types/analysis';
 import { loadAbExperiments, saveAbExperiments } from '../../lib/storage';
+import {
+  calculateAbSampleSize,
+  testAbCtrSignificance,
+} from '../../lib/abSignificance';
 
 interface AbExperimentTrackerCardProps {
   currentDraft: string;
@@ -21,6 +25,22 @@ export const AbExperimentTrackerCard: React.FC<AbExperimentTrackerCardProps> = (
   const [variantB, setVariantB] = useState('');
   const [startDate, setStartDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [notes, setNotes] = useState('');
+  const [calcOpen, setCalcOpen] = useState(false);
+  const [baselineCtr, setBaselineCtr] = useState('5.0');
+  const [relLiftPct, setRelLiftPct] = useState('15');
+  const [confidence, setConfidence] = useState('0.95');
+  const [power, setPower] = useState('0.8');
+
+  const sampleSize = useMemo(
+    () =>
+      calculateAbSampleSize(
+        Number(baselineCtr),
+        Number(relLiftPct),
+        Number(confidence),
+        Number(power),
+      ),
+    [baselineCtr, relLiftPct, confidence, power],
+  );
 
   useEffect(() => {
     saveAbExperiments(experiments);
@@ -95,15 +115,97 @@ export const AbExperimentTrackerCard: React.FC<AbExperimentTrackerCardProps> = (
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={handleOpenNew}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg cursor-pointer self-start sm:self-auto"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          {formOpen ? 'Close Form' : 'Log Experiment'}
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => setCalcOpen((v) => !v)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 rounded-lg hover:bg-indigo-100 dark:hover:bg-indigo-900/60 cursor-pointer"
+          >
+            <Calculator className="w-3.5 h-3.5" />
+            Sample Size Calculator
+          </button>
+          <button
+            type="button"
+            onClick={handleOpenNew}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            {formOpen ? 'Close Form' : 'Log Experiment'}
+          </button>
+        </div>
       </div>
+
+      {calcOpen && (
+        <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 space-y-3 text-xs">
+          <div className="font-semibold text-slate-800 dark:text-slate-200">
+            A/B CTR Sample Size Estimator (Two-Sided Z-Test)
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <label className="block">
+              <span className="text-slate-600 dark:text-slate-400">Baseline CTR (%)</span>
+              <input
+                type="number"
+                min={0.1}
+                max={95}
+                step={0.1}
+                value={baselineCtr}
+                onChange={(e) => setBaselineCtr(e.target.value)}
+                className="mt-1 w-full px-2.5 py-1.5 font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+              />
+            </label>
+            <label className="block">
+              <span className="text-slate-600 dark:text-slate-400">Min Relative Lift (%)</span>
+              <input
+                type="number"
+                min={1}
+                max={500}
+                step={1}
+                value={relLiftPct}
+                onChange={(e) => setRelLiftPct(e.target.value)}
+                className="mt-1 w-full px-2.5 py-1.5 font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+              />
+            </label>
+            <label className="block">
+              <span className="text-slate-600 dark:text-slate-400">Confidence</span>
+              <select
+                value={confidence}
+                onChange={(e) => setConfidence(e.target.value)}
+                className="mt-1 w-full px-2.5 py-1.5 font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 cursor-pointer"
+              >
+                <option value="0.9">90%</option>
+                <option value="0.95">95%</option>
+                <option value="0.99">99%</option>
+              </select>
+            </label>
+            <label className="block">
+              <span className="text-slate-600 dark:text-slate-400">Power</span>
+              <select
+                value={power}
+                onChange={(e) => setPower(e.target.value)}
+                className="mt-1 w-full px-2.5 py-1.5 font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 cursor-pointer"
+              >
+                <option value="0.8">80%</option>
+                <option value="0.9">90%</option>
+                <option value="0.95">95%</option>
+              </select>
+            </label>
+          </div>
+          {sampleSize ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/80 dark:border-slate-800 font-mono tabular-nums">
+              <span className="text-slate-600 dark:text-slate-300">
+                Target CTR: <strong>{sampleSize.targetCtrPct.toFixed(2)}%</strong> (vs{' '}
+                {sampleSize.baselineCtrPct.toFixed(2)}%)
+              </span>
+              <span className="text-indigo-600 dark:text-indigo-400 font-semibold">
+                {sampleSize.perVariantImpressions.toLocaleString()} impressions / variant (
+                {sampleSize.totalImpressions.toLocaleString()} total)
+              </span>
+            </div>
+          ) : (
+            <p className="text-slate-500">Enter a positive baseline CTR and minimum relative lift.</p>
+          )}
+        </div>
+      )}
 
       {formOpen && (
         <form
@@ -332,6 +434,33 @@ export const AbExperimentTrackerCard: React.FC<AbExperimentTrackerCardProps> = (
                   );
                 })}
               </div>
+
+              {(() => {
+                const sig =
+                  exp.viewsA !== undefined &&
+                  exp.viewsB !== undefined &&
+                  exp.ctrA !== undefined &&
+                  exp.ctrB !== undefined
+                    ? testAbCtrSignificance(exp.viewsA, exp.ctrA, exp.viewsB, exp.ctrB)
+                    : null;
+                if (!sig) return null;
+                return (
+                  <div
+                    className={`px-3 py-2 rounded-lg border text-[11px] font-mono tabular-nums flex flex-wrap items-center justify-between gap-2 ${
+                      sig.significant05
+                        ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+                        : 'bg-slate-100/80 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    <span>{sig.verdict}</span>
+                    <span>
+                      z={sig.zStatistic.toFixed(2)} · 95% CI [{sig.ci95LowPp >= 0 ? '+' : ''}
+                      {sig.ci95LowPp.toFixed(2)}, {sig.ci95HighPp >= 0 ? '+' : ''}
+                      {sig.ci95HighPp.toFixed(2)} pp]
+                    </span>
+                  </div>
+                );
+              })()}
 
               {exp.notes && (
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">

@@ -356,3 +356,56 @@ export interface AbExperimentEntry {
   updatedAt: string;
 }
 
+export interface BrandVoiceRules {
+  bannedWords: string[];
+  requiredKeyword: string;
+  channelSuffix: string;
+  maxChars: number;
+  avoidAllCaps: boolean;
+  avoidExclamation: boolean;
+}
+
+export interface AnalyticsFilterPreset {
+  id: string;
+  name: string;
+  minLen: string;
+  maxLen: string;
+  keyword: string;
+  patternId: string;
+  dateFrom: string;
+  dateTo: string;
+  createdAt: string;
+}
+
+export interface ExplorerFilterPreset {
+  id: string;
+  name: string;
+  globalSearch: string;
+  sliceKeyword: string;
+  sliceMinLen: string;
+  sliceMaxLen: string;
+  sliceExcludeOutliers: boolean;
+  sliceTrimWhitespace: boolean;
+  sliceStripTags: boolean;
+  sliceDeduplicate: boolean;
+  createdAt: string;
+}
+
+export interface MetricSnapshotEntry {
+  id: string;
+  datasetId: string;
+  datasetName: string;
+  label: string;
+  capturedAt: string;
+  count: number;
+  mean: number;
+  median: number;
+  std: number;
+  q1: number;
+  q3: number;
+  iqr: number;
+  outlierPct: number;
+  outcomeLabel?: string;
+  medianOutcome?: number;
+  meanOutcome?: number;
+}

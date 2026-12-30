@@ -2,13 +2,15 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  Bookmark,
   Calendar,
   Download,
   PenTool,
   Search,
   TrendingUp,
+  X,
 } from 'lucide-react';
-import { DatasetEntry, FullStats, PageId } from '../types/analysis';
+import { AnalyticsFilterPreset, DatasetEntry, FullStats, PageId } from '../types/analysis';
 import { computeFullStats } from '../lib/titleAnalysis';
 import { switchDatasetOutcomeColumn } from '../lib/datasetTransform';
 import { analyzePublishingHeatmap, analyzeTrends } from '../lib/trendAnalysis';
@@ -37,6 +39,18 @@ import { ResidualPlotChart } from '../components/charts/ResidualPlotChart';
 import { FeatureCorrelationMatrix } from '../components/charts/FeatureCorrelationMatrix';
 import { ParetoConcentrationChart } from '../components/charts/ParetoConcentrationChart';
 import { TopBottomCohortCard } from '../components/charts/TopBottomCohortCard';
+import { ContentPillarsCard } from '../components/charts/ContentPillarsCard';
+import { OptimalLengthCurveChart } from '../components/charts/OptimalLengthCurveChart';
+import { HookArchetypesCard } from '../components/charts/HookArchetypesCard';
+import {
+  analyzeHookArchetypes,
+  clusterTitlesIntoPillars,
+  computeOptimalLengthCurve,
+} from '../lib/contentIntelligence';
+import {
+  loadAnalyticsPresets,
+  saveAnalyticsPresets,
+} from '../lib/storage';
 import {
   compareTopVsBottomPerformers,
   computeFeatureCorrelationMatrix,
@@ -91,6 +105,9 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
   const [outlierSideFilter, setOutlierSideFilter] = useState<'all' | 'low' | 'high'>('all');
   const [outlierSearch, setOutlierSearch] = useState('');
   const [selectedBin, setSelectedBin] = useState<SelectedHistogramBin | null>(null);
+  const [presets, setPresets] = useState<AnalyticsFilterPreset[]>(() => loadAnalyticsPresets());
+  const [savingPreset, setSavingPreset] = useState(false);
+  const [presetNameInput, setPresetNameInput] = useState('');
   const outlierTableRef = useRef<HTMLDivElement | null>(null);
   const [compareDatasetId, setCompareDatasetId] = useState<string>(() => {
     const other = datasets.find((d) => d.id !== dataset.id);
@@ -245,7 +262,64 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
     [activeRecords, outcomeLabel, outcomeCorrelation.hasOutcomes],
   );
 
+  const contentPillars = useMemo(
+    () => clusterTitlesIntoPillars(activeRecords, outcomeLabel),
+    [activeRecords, outcomeLabel],
+  );
+
+  const optimalLengthCurve = useMemo(
+    () =>
+      outcomeCorrelation.hasOutcomes
+        ? computeOptimalLengthCurve(activeRecords, outcomeLabel)
+        : null,
+    [activeRecords, outcomeLabel, outcomeCorrelation.hasOutcomes],
+  );
+
+  const hookArchetypes = useMemo(
+    () => analyzeHookArchetypes(activeRecords, outcomeLabel),
+    [activeRecords, outcomeLabel],
+  );
+
   const isFiltered = minFilter.trim() !== '' || maxFilter.trim() !== '' || hasSubgroupSlice;
+
+  const handleSavePreset = (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = presetNameInput.trim();
+    if (!name) return;
+    const nextPreset: AnalyticsFilterPreset = {
+      id: `ap-${Date.now()}`,
+      name,
+      minLen: minFilter,
+      maxLen: maxFilter,
+      keyword: sliceKeyword,
+      patternId: slicePattern,
+      dateFrom: sliceDateFrom,
+      dateTo: sliceDateTo,
+      createdAt: new Date().toISOString(),
+    };
+    const next = [nextPreset, ...presets].slice(0, 30);
+    setPresets(next);
+    saveAnalyticsPresets(next);
+    setPresetNameInput('');
+    setSavingPreset(false);
+    onNotify('success', `Saved preset "${name}"`);
+  };
+
+  const applyPreset = (p: AnalyticsFilterPreset) => {
+    setMinFilter(p.minLen);
+    setMaxFilter(p.maxLen);
+    setSliceKeyword(p.keyword);
+    setSlicePattern(p.patternId);
+    setSliceDateFrom(p.dateFrom);
+    setSliceDateTo(p.dateTo);
+    onNotify('info', `Applied preset "${p.name}"`);
+  };
+
+  const deletePreset = (id: string) => {
+    const next = presets.filter((p) => p.id !== id);
+    setPresets(next);
+    saveAnalyticsPresets(next);
+  };
 
   return (
     <div className="space-y-6">
@@ -364,6 +438,76 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                   className="px-2 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
                 />
               </div>
+            )}
+          </div>
+        )}
+
+        {/* Saved Filter Presets */}
+        {(presets.length > 0 || isFiltered || savingPreset) && (
+          <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800/80 flex flex-wrap items-center gap-2 text-xs">
+            <span className="inline-flex items-center gap-1 font-medium text-slate-600 dark:text-slate-400">
+              <Bookmark className="w-3.5 h-3.5" />
+              Presets:
+            </span>
+            {presets.map((p) => (
+              <span
+                key={p.id}
+                className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 pl-2 pr-1 py-0.5 text-[11px]"
+              >
+                <button
+                  type="button"
+                  onClick={() => applyPreset(p)}
+                  className="font-medium text-slate-700 dark:text-slate-200 hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer"
+                >
+                  {p.name}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => deletePreset(p.id)}
+                  aria-label={`Delete preset ${p.name}`}
+                  className="text-slate-400 hover:text-rose-500 p-0.5 cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            ))}
+            {savingPreset ? (
+              <form onSubmit={handleSavePreset} className="inline-flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={presetNameInput}
+                  onChange={(e) => setPresetNameInput(e.target.value)}
+                  placeholder="Preset name..."
+                  autoFocus
+                  className="w-36 px-2 py-1 text-[11px] bg-white dark:bg-slate-900 border border-indigo-300 dark:border-indigo-700 rounded-md text-slate-900 dark:text-slate-100"
+                />
+                <button
+                  type="submit"
+                  className="px-2 py-1 text-[11px] font-medium bg-indigo-600 hover:bg-indigo-700 text-white rounded-md cursor-pointer"
+                >
+                  Save
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSavingPreset(false);
+                    setPresetNameInput('');
+                  }}
+                  className="px-1.5 py-1 text-[11px] text-slate-500 hover:text-slate-700 cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </form>
+            ) : (
+              isFiltered && (
+                <button
+                  type="button"
+                  onClick={() => setSavingPreset(true)}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-dashed border-indigo-300 dark:border-indigo-700 text-[11px] font-medium text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 cursor-pointer"
+                >
+                  + Save current filters
+                </button>
+              )
             )}
           </div>
         )}
@@ -1265,6 +1409,39 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
           )}
 
           {paretoResult && <ParetoConcentrationChart result={paretoResult} />}
+        </section>
+      )}
+
+      {/* Content Intelligence: Sweet-Spot Curve, Content Pillars & Hook Archetypes */}
+      {(optimalLengthCurve || contentPillars.pillars.length > 0 || hookArchetypes.archetypes.some((a) => a.count > 0)) && (
+        <section className="space-y-6">
+          {optimalLengthCurve && (
+            <OptimalLengthCurveChart result={optimalLengthCurve} />
+          )}
+
+          {contentPillars.pillars.length > 0 && (
+            <ContentPillarsCard
+              result={contentPillars}
+              onFilterKeyword={(term) => {
+                setSliceKeyword(term);
+                onNotify('info', `Filtered Analytics to pillar "${term}"`);
+              }}
+              onSendTitleToStudio={(title) => {
+                onSendTitleToStudio(title);
+                onNavigate?.('title-studio');
+              }}
+            />
+          )}
+
+          {hookArchetypes.archetypes.some((a) => a.count > 0) && (
+            <HookArchetypesCard
+              result={hookArchetypes}
+              onSendTitleToStudio={(title) => {
+                onSendTitleToStudio(title);
+                onNavigate?.('title-studio');
+              }}
+            />
+          )}
         </section>
       )}
 
