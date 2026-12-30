@@ -160,3 +160,233 @@ export function calculateAbSampleSize(
     totalImpressions: nPerVariant * 2,
   };
 }
+
+import type { AbExperimentEntry } from '../types/analysis';
+
+export interface AbTimelinePoint {
+  id: string;
+  index: number;
+  recordedAt: string;
+  label: string;
+  viewsA?: number;
+  viewsB?: number;
+  ctrA?: number;
+  ctrB?: number;
+  watchShareA?: number;
+  watchShareB?: number;
+  absLiftPp: number | null; // ctrB - ctrA
+  watchDiffPp: number | null; // watchShareB - watchShareA
+  pValue: number | null;
+  significant05: boolean;
+  leader: 'A' | 'B' | 'tie' | null;
+  note?: string;
+}
+
+/**
+ * Normalizes an experiment's time-series checkpoints in chronological order
+ * and computes per-checkpoint lift & z-test significance.
+ */
+export function buildExperimentTimeline(
+  exp: AbExperimentEntry,
+): AbTimelinePoint[] {
+  const rawCheckpoints =
+    exp.checkpoints && exp.checkpoints.length > 0
+      ? [...exp.checkpoints].sort((a, b) =>
+          a.recordedAt.localeCompare(b.recordedAt),
+        )
+      : exp.ctrA !== undefined ||
+          exp.ctrB !== undefined ||
+          exp.watchShareA !== undefined ||
+          exp.watchShareB !== undefined ||
+          exp.viewsA !== undefined ||
+          exp.viewsB !== undefined
+        ? [
+            {
+              id: `${exp.id}-snapshot`,
+              recordedAt: exp.updatedAt.slice(0, 10) || exp.startDate,
+              label: 'Latest',
+              viewsA: exp.viewsA,
+              viewsB: exp.viewsB,
+              ctrA: exp.ctrA,
+              ctrB: exp.ctrB,
+              watchShareA: exp.watchShareA,
+              watchShareB: exp.watchShareB,
+            },
+          ]
+        : [];
+
+  return rawCheckpoints.map((cp, idx) => {
+    const absLiftPp =
+      cp.ctrA !== undefined && cp.ctrB !== undefined
+        ? Number((cp.ctrB - cp.ctrA).toFixed(3))
+        : null;
+    const watchDiffPp =
+      cp.watchShareA !== undefined && cp.watchShareB !== undefined
+        ? Number((cp.watchShareB - cp.watchShareA).toFixed(3))
+        : null;
+
+    const sig =
+      cp.viewsA !== undefined &&
+      cp.viewsB !== undefined &&
+      cp.ctrA !== undefined &&
+      cp.ctrB !== undefined
+        ? testAbCtrSignificance(cp.viewsA, cp.ctrA, cp.viewsB, cp.ctrB)
+        : null;
+
+    let leader: 'A' | 'B' | 'tie' | null = sig?.leader ?? null;
+    if (!leader && absLiftPp !== null) {
+      leader = Math.abs(absLiftPp) < 0.05 ? 'tie' : absLiftPp > 0 ? 'B' : 'A';
+    } else if (!leader && watchDiffPp !== null) {
+      leader = Math.abs(watchDiffPp) < 0.1 ? 'tie' : watchDiffPp > 0 ? 'B' : 'A';
+    }
+
+    return {
+      id: cp.id,
+      index: idx,
+      recordedAt: cp.recordedAt,
+      label: cp.label?.trim() || `Check-in ${idx + 1}`,
+      viewsA: cp.viewsA,
+      viewsB: cp.viewsB,
+      ctrA: cp.ctrA,
+      ctrB: cp.ctrB,
+      watchShareA: cp.watchShareA,
+      watchShareB: cp.watchShareB,
+      absLiftPp,
+      watchDiffPp,
+      pValue: sig ? sig.pValue : null,
+      significant05: sig ? sig.significant05 : false,
+      leader,
+      note: cp.note,
+    };
+  });
+}
+
+export interface AbPortfolioRow {
+  id: string;
+  label: string;
+  startDate: string;
+  status: 'running' | 'completed';
+  checkpointCount: number;
+  lenA: number;
+  lenB: number;
+  ctrA?: number;
+  ctrB?: number;
+  watchShareA?: number;
+  watchShareB?: number;
+  absLiftPp: number | null;
+  pValue: number | null;
+  significant05: boolean;
+  effectiveWinner: 'A' | 'B' | 'tie' | null;
+}
+
+export interface AbPortfolioSummary {
+  totalCount: number;
+  runningCount: number;
+  completedCount: number;
+  significantCount: number;
+  winnerACount: number;
+  winnerBCount: number;
+  tieCount: number;
+  avgWinningLiftPp: number | null;
+  avgWinnerLength: number | null;
+  avgLoserLength: number | null;
+  rowsChronological: AbPortfolioRow[];
+}
+
+export function summarizeAbExperiments(
+  experiments: AbExperimentEntry[],
+): AbPortfolioSummary {
+  const rows: AbPortfolioRow[] = [...experiments]
+    .sort((a, b) => a.startDate.localeCompare(b.startDate))
+    .map((exp) => {
+      const timeline = buildExperimentTimeline(exp);
+      const latest = timeline[timeline.length - 1];
+      const ctrA = latest?.ctrA ?? exp.ctrA;
+      const ctrB = latest?.ctrB ?? exp.ctrB;
+      const viewsA = latest?.viewsA ?? exp.viewsA;
+      const viewsB = latest?.viewsB ?? exp.viewsB;
+      const watchShareA = latest?.watchShareA ?? exp.watchShareA;
+      const watchShareB = latest?.watchShareB ?? exp.watchShareB;
+
+      const sig =
+        viewsA !== undefined &&
+        viewsB !== undefined &&
+        ctrA !== undefined &&
+        ctrB !== undefined
+          ? testAbCtrSignificance(viewsA, ctrA, viewsB, ctrB)
+          : null;
+
+      const absLiftPp =
+        ctrA !== undefined && ctrB !== undefined
+          ? Number((ctrB - ctrA).toFixed(3))
+          : null;
+
+      const effectiveWinner: 'A' | 'B' | 'tie' | null =
+        exp.winner ??
+        (sig?.significant05 ? sig.leader : null);
+
+      return {
+        id: exp.id,
+        label: exp.label,
+        startDate: exp.startDate,
+        status: exp.status,
+        checkpointCount: timeline.length,
+        lenA: [...exp.variantA.trim()].length,
+        lenB: [...exp.variantB.trim()].length,
+        ctrA,
+        ctrB,
+        watchShareA,
+        watchShareB,
+        absLiftPp,
+        pValue: sig?.pValue ?? null,
+        significant05: sig?.significant05 ?? false,
+        effectiveWinner,
+      };
+    });
+
+  const winnerLifts: number[] = [];
+  const winnerLens: number[] = [];
+  const loserLens: number[] = [];
+  let winnerACount = 0;
+  let winnerBCount = 0;
+  let tieCount = 0;
+
+  for (const r of rows) {
+    if (r.effectiveWinner === 'A') {
+      winnerACount++;
+      winnerLens.push(r.lenA);
+      loserLens.push(r.lenB);
+      if (r.absLiftPp !== null) winnerLifts.push(Math.abs(r.absLiftPp));
+    } else if (r.effectiveWinner === 'B') {
+      winnerBCount++;
+      winnerLens.push(r.lenB);
+      loserLens.push(r.lenA);
+      if (r.absLiftPp !== null) winnerLifts.push(Math.abs(r.absLiftPp));
+    } else if (r.effectiveWinner === 'tie') {
+      tieCount++;
+    }
+  }
+
+  return {
+    totalCount: rows.length,
+    runningCount: rows.filter((r) => r.status === 'running').length,
+    completedCount: rows.filter((r) => r.status === 'completed').length,
+    significantCount: rows.filter((r) => r.significant05).length,
+    winnerACount,
+    winnerBCount,
+    tieCount,
+    avgWinningLiftPp:
+      winnerLifts.length > 0
+        ? winnerLifts.reduce((a, b) => a + b, 0) / winnerLifts.length
+        : null,
+    avgWinnerLength:
+      winnerLens.length > 0
+        ? winnerLens.reduce((a, b) => a + b, 0) / winnerLens.length
+        : null,
+    avgLoserLength:
+      loserLens.length > 0
+        ? loserLens.reduce((a, b) => a + b, 0) / loserLens.length
+        : null,
+    rowsChronological: rows,
+  };
+}

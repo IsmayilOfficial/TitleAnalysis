@@ -1,13 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   ArrowDownToLine,
   ArrowRight,
   ArrowUpFromLine,
   BarChart2,
+  CheckCircle2,
   Hash,
   Minimize2,
   Scale,
+  Sparkles,
   Upload,
 } from 'lucide-react';
 import { DatasetEntry, FullStats, PageId } from '../types/analysis';
@@ -198,6 +201,81 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
     ];
   }, [stats, showBaselineDelta, baselineStats]);
 
+  const actionableAlerts = useMemo(() => {
+    if (!stats) return [];
+    const alerts: Array<{
+      id: string;
+      severity: 'warn' | 'info' | 'good';
+      title: string;
+      detail: string;
+      actionLabel: string;
+      targetPage: PageId;
+    }> = [];
+
+    if (stats.outliers.outlierPercentage >= 8) {
+      alerts.push({
+        id: 'high-outliers',
+        severity: 'warn',
+        title: `${stats.outliers.outlierPercentage.toFixed(1)}% Tukey Outliers Detected`,
+        detail: `${stats.outliers.totalOutlierCount.toLocaleString()} titles sit outside [${stats.outliers.lowerFence.toFixed(0)}, ${stats.outliers.upperFence.toFixed(0)}] chars, pulling mean dispersion.`,
+        actionLabel: 'Inspect Outliers',
+        targetPage: 'analytics',
+      });
+    }
+
+    if (stats.q3 > 60) {
+      alerts.push({
+        id: 'mobile-cutoff',
+        severity: 'warn',
+        title: '75th Percentile Exceeds Mobile Cutoff (60 ch)',
+        detail: `Q3 is ${stats.q3.toFixed(0)} chars — front-load core hooks inside the first 50 chars to prevent feed clipping.`,
+        actionLabel: 'Test in Title Studio',
+        targetPage: 'title-studio',
+      });
+    }
+
+    if (dataset.quality.duplicateCount > 0) {
+      alerts.push({
+        id: 'duplicates',
+        severity: 'info',
+        title: `${dataset.quality.duplicateCount.toLocaleString()} Duplicate Titles Found`,
+        detail: 'Deduplicate exact repeats in Explorer so keyword shares and outcome averages stay unbiased.',
+        actionLabel: 'Clean in Explorer',
+        targetPage: 'dataset-explorer',
+      });
+    }
+
+    if ((dataset.quality.datedRowCount ?? 0) === 0 || (dataset.quality.outcomeRowCount ?? 0) === 0) {
+      alerts.push({
+        id: 'missing-outcomes-dates',
+        severity: 'info',
+        title:
+          dataset.records.length === 0
+            ? 'Numeric-Only Baseline Active'
+            : 'Add Dates or Views for Deeper Signals',
+        detail:
+          dataset.records.length === 0
+            ? 'Load a text CSV or import a YouTube RSS feed to unlock keywords, hook audits, and publishing heatmaps.'
+            : 'Map a date or outcome column (or import a YouTube RSS feed) to unlock heatmaps and sweet-spot curves.',
+        actionLabel: 'Import / Map Data',
+        targetPage: 'dataset-explorer',
+      });
+    }
+
+    if (alerts.length === 0) {
+      alerts.push({
+        id: 'healthy-dataset',
+        severity: 'good',
+        title: 'Dataset Ready for Strategy & Drafting',
+        detail: `Core IQR (${stats.q1.toFixed(0)}–${stats.q3.toFixed(0)} chars) fits cleanly within YouTube mobile & desktop safe zones.`,
+        actionLabel: 'Explore Keywords',
+        targetPage: 'keywords',
+      });
+    }
+
+    return alerts.slice(0, 4);
+  }, [stats, dataset]);
+
   return (
     <div className="space-y-6">
       {/* Top Welcome & Dataset Banner */}
@@ -351,6 +429,68 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
               );
             })}
           </section>
+
+          {/* Actionable KPI Alerts & Recommended Next Steps */}
+          {actionableAlerts.length > 0 && (
+            <section
+              aria-label="Actionable dataset alerts"
+              className="surface-card rounded-xl p-4 sm:p-5 space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-slate-100">
+                  <Sparkles className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                  Actionable Insights &amp; Next Steps
+                </div>
+                <span className="text-[11px] font-mono text-slate-400">
+                  {actionableAlerts.length} signal{actionableAlerts.length === 1 ? '' : 's'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {actionableAlerts.map((alert) => {
+                  const boxClass =
+                    alert.severity === 'warn'
+                      ? 'bg-amber-50/70 dark:bg-amber-950/30 border-amber-200/80 dark:border-amber-900/60'
+                      : alert.severity === 'good'
+                        ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200/80 dark:border-emerald-900/60'
+                        : 'bg-slate-50 dark:bg-slate-900/60 border-slate-200 dark:border-slate-800';
+
+                  return (
+                    <div
+                      key={alert.id}
+                      className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${boxClass}`}
+                    >
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        {alert.severity === 'warn' ? (
+                          <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+                        ) : alert.severity === 'good' ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                        ) : (
+                          <Sparkles className="w-4 h-4 text-indigo-500 shrink-0 mt-0.5" />
+                        )}
+                        <div className="min-w-0">
+                          <div className="font-semibold text-slate-900 dark:text-slate-100">
+                            {alert.title}
+                          </div>
+                          <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 leading-relaxed">
+                            {alert.detail}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onNavigate(alert.targetPage)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-indigo-700 dark:text-indigo-300 bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 shrink-0 cursor-pointer self-start sm:self-auto"
+                      >
+                        {alert.actionLabel}
+                        <ArrowRight className="w-3 h-3" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
         </div>
       ) : (
         <div className="surface-card rounded-xl p-8 text-center">

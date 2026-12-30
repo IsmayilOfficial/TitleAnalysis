@@ -32,7 +32,7 @@ import { getCodePointLength } from '../lib/titleAnalysis';
 import {
   buildSlicedDatasetEntry,
   cleanAndSliceDataset,
-  mergeTwoDatasets,
+  mergeMultipleDatasets,
   recomputeDatasetQuality,
   switchDatasetOutcomeColumn,
 } from '../lib/datasetTransform';
@@ -40,8 +40,14 @@ import {
   exportDatasetRecordsCsv,
   exportSampleYouTubeCsv,
 } from '../lib/exportUtils';
+import {
+  NICHE_CSV_TEMPLATES,
+  buildNicheTemplateCsv,
+  downloadNicheTemplateCsv,
+} from '../lib/youtubeImport';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { MetricSnapshotsCard } from '../components/explorer/MetricSnapshotsCard';
+import { YouTubeImportCard } from '../components/explorer/YouTubeImportCard';
 import { loadExplorerPresets, saveExplorerPresets } from '../lib/storage';
 
 interface StagedCsv {
@@ -156,13 +162,22 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
     saveExplorerPresets(next);
   };
 
-  // Merge state
-  const [mergeSourceA, setMergeSourceA] = useState<string>(() => datasets[0]?.id ?? '');
-  const [mergeSourceB, setMergeSourceB] = useState<string>(
-    () => datasets[1]?.id ?? datasets[0]?.id ?? '',
-  );
+  // Multi-dataset merge state (2+ datasets)
+  const [selectedMergeIds, setSelectedMergeIds] = useState<string[]>(() => {
+    const init = [datasets[0]?.id, datasets[1]?.id].filter(Boolean) as string[];
+    return Array.from(new Set(init));
+  });
   const [mergeDeduplicate, setMergeDeduplicate] = useState(true);
   const [mergeName, setMergeName] = useState('');
+  const [selectedNicheTemplate, setSelectedNicheTemplate] = useState<
+    (typeof NICHE_CSV_TEMPLATES)[number]['id']
+  >(NICHE_CSV_TEMPLATES[0].id);
+  const [stagedMultiCsv, setStagedMultiCsv] = useState<{
+    fileCount: number;
+    fileNames: string[];
+    entries: DatasetEntry[];
+  } | null>(null);
+  const [multiCsvDedup, setMultiCsvDedup] = useState(true);
 
   // Inline row editing state
   const [editingRowId, setEditingRowId] = useState<number | null>(null);
@@ -176,6 +191,7 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
   const stageFile = async (file: File) => {
     try {
       setCsvError(null);
+      setStagedMultiCsv(null);
       const buffer = await file.arrayBuffer();
       const text = decodeCsvBuffer(buffer, defaultEncoding);
       const parsed = parseCsvText(text);
@@ -197,6 +213,73 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
       });
     } catch {
       setCsvError('Unable to read the selected CSV file.');
+    }
+  };
+
+  const stageFiles = async (files: FileList | File[]) => {
+    const list = Array.from(files).filter((f) => f.size > 0);
+    if (list.length === 0) return;
+    if (list.length === 1) {
+      await stageFile(list[0]);
+      return;
+    }
+
+    try {
+      setCsvError(null);
+      setStagedCsv(null);
+      const parsedEntries: DatasetEntry[] = [];
+      const names: string[] = [];
+
+      for (const file of list) {
+        const buffer = await file.arrayBuffer();
+        const text = decodeCsvBuffer(buffer, defaultEncoding);
+        const parsed = parseCsvText(text);
+        if (parsed.headers.length === 0 || parsed.rows.length === 0) continue;
+        const ext = extractTitlesFromParsedCsv(
+          parsed,
+          parsed.suggestedTitleColumnIndex,
+          defaultEncoding,
+          {
+            dateColumnIndex: parsed.suggestedDateColumnIndex,
+            outcomeColumnIndex: parsed.suggestedOutcomeColumnIndex,
+            deduplicateByTitle: false,
+          },
+        );
+        if (ext.records.length === 0) continue;
+        const now = new Date().toISOString();
+        names.push(file.name);
+        parsedEntries.push({
+          id: `multi-${Date.now()}-${parsedEntries.length}`,
+          name: file.name,
+          description: `CSV batch part (${ext.records.length} titles)`,
+          provenance: 'imported-csv',
+          isBuiltIn: false,
+          createdAt: now,
+          updatedAt: now,
+          lengths: ext.lengths,
+          records: ext.records,
+          quality: ext.quality,
+          availableOutcomeColumns: ext.availableOutcomeColumns,
+        });
+      }
+
+      if (parsedEntries.length === 0) {
+        setCsvError('None of the selected CSV files contained readable title rows.');
+        return;
+      }
+
+      if (parsedEntries.length === 1) {
+        await stageFile(list[0]);
+        return;
+      }
+
+      setStagedMultiCsv({
+        fileCount: parsedEntries.length,
+        fileNames: names,
+        entries: parsedEntries,
+      });
+    } catch {
+      setCsvError('Unable to read one or more of the selected CSV files.');
     }
   };
 
@@ -404,35 +487,121 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
     );
   };
 
-  const mergeDsA = useMemo(
-    () => datasets.find((d) => d.id === mergeSourceA) ?? datasets[0],
-    [datasets, mergeSourceA],
-  );
-  const mergeDsB = useMemo(
-    () => datasets.find((d) => d.id === mergeSourceB) ?? datasets[Math.min(1, datasets.length - 1)] ?? datasets[0],
-    [datasets, mergeSourceB],
+  const multiCsvPreview = useMemo(() => {
+    if (!stagedMultiCsv || stagedMultiCsv.entries.length < 2) return null;
+    return mergeMultipleDatasets(stagedMultiCsv.entries, {
+      name: `Combined CSVs (${stagedMultiCsv.fileCount} files)`,
+      deduplicate: multiCsvDedup,
+    });
+  }, [stagedMultiCsv, multiCsvDedup]);
+
+  const handleCommitMultiCsv = (appendToActive: boolean) => {
+    if (!multiCsvPreview || !stagedMultiCsv) return;
+    if (appendToActive) {
+      if (activeDataset.isBuiltIn || activeDataset.records.length === 0) {
+        onNotify(
+          'error',
+          'Cannot append into built-in baseline',
+          'Switch to an imported dataset first or import as a new combined dataset.',
+        );
+        return;
+      }
+      const combined = mergeMultipleDatasets(
+        [activeDataset, ...stagedMultiCsv.entries],
+        {
+          name: activeDataset.name,
+          deduplicate: multiCsvDedup,
+        },
+      );
+      onUpdateDataset({
+        ...activeDataset,
+        updatedAt: new Date().toISOString(),
+        records: combined.entry.records,
+        lengths: combined.entry.lengths,
+        quality: combined.entry.quality,
+      });
+      setStagedMultiCsv(null);
+      onNotify(
+        'success',
+        `Appended ${stagedMultiCsv.fileCount} CSVs into "${activeDataset.name}"`,
+        `${combined.entry.lengths.length.toLocaleString()} total rows`,
+      );
+      return;
+    }
+
+    onAddDataset(multiCsvPreview.entry);
+    setStagedMultiCsv(null);
+    onNotify(
+      'success',
+      `Imported "${multiCsvPreview.entry.name}"`,
+      `${multiCsvPreview.entry.lengths.length.toLocaleString()} titles combined from ${stagedMultiCsv.fileCount} CSV files.`,
+    );
+  };
+
+  const handleLoadNicheTemplate = () => {
+    const built = buildNicheTemplateCsv(selectedNicheTemplate);
+    const parsed = parseCsvText(built.csv, ',');
+    const ext = extractTitlesFromParsedCsv(
+      parsed,
+      parsed.suggestedTitleColumnIndex,
+      'utf-8',
+      {
+        dateColumnIndex: parsed.suggestedDateColumnIndex,
+        outcomeColumnIndex: parsed.suggestedOutcomeColumnIndex,
+      },
+    );
+    const meta = NICHE_CSV_TEMPLATES.find((t) => t.id === selectedNicheTemplate);
+    const now = new Date().toISOString();
+    const entry: DatasetEntry = {
+      id: `niche-${Date.now()}`,
+      name: meta?.label ?? 'Niche Sample',
+      description: `${meta?.description ?? 'Sample niche CSV template'} (${ext.records.length} rows).`,
+      provenance: 'imported-csv',
+      isBuiltIn: false,
+      createdAt: now,
+      updatedAt: now,
+      lengths: ext.lengths,
+      records: ext.records,
+      quality: ext.quality,
+      availableOutcomeColumns: ext.availableOutcomeColumns,
+    };
+    onAddDataset(entry);
+    onNotify('success', `Loaded "${entry.name}"`, `${entry.records.length} sample titles ready.`);
+  };
+
+  const selectedMergeSources = useMemo(
+    () =>
+      selectedMergeIds
+        .map((id) => datasets.find((d) => d.id === id))
+        .filter((d): d is DatasetEntry => Boolean(d)),
+    [datasets, selectedMergeIds],
   );
 
   const mergePreview = useMemo(() => {
-    if (!mergeDsA || !mergeDsB) return null;
-    return mergeTwoDatasets(mergeDsA, mergeDsB, {
+    if (selectedMergeSources.length < 2) return null;
+    return mergeMultipleDatasets(selectedMergeSources, {
       name: mergeName,
       deduplicate: mergeDeduplicate,
     });
-  }, [mergeDsA, mergeDsB, mergeName, mergeDeduplicate]);
+  }, [selectedMergeSources, mergeName, mergeDeduplicate]);
+
+  const toggleMergeSelection = (id: string) => {
+    setSelectedMergeIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  };
 
   const handleCommitMerge = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!mergePreview || !mergeDsA || !mergeDsB) return;
-    if (mergeDsA.id === mergeDsB.id) {
-      onNotify('error', 'Select two different datasets to merge.');
+    if (!mergePreview || selectedMergeSources.length < 2) {
+      onNotify('error', 'Select at least two datasets to merge.');
       return;
     }
     onAddDataset(mergePreview.entry);
     setMergeName('');
     onNotify(
       'success',
-      `Merged "${mergePreview.entry.name}"`,
+      `Merged ${selectedMergeSources.length} datasets into "${mergePreview.entry.name}"`,
       `${mergePreview.entry.lengths.length.toLocaleString()} combined rows`,
     );
   };
@@ -513,9 +682,11 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
             ref={fileInputRef}
             type="file"
             accept=".csv,text/csv"
+            multiple
             onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) stageFile(f);
+              if (e.target.files && e.target.files.length > 0) {
+                void stageFiles(e.target.files);
+              }
               e.target.value = '';
             }}
             className="hidden"
@@ -530,23 +701,22 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
             onDrop={(e) => {
               e.preventDefault();
               setIsDragging(false);
-              const f = e.dataTransfer.files?.[0];
-              if (f) stageFile(f);
+              if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                void stageFiles(e.dataTransfer.files);
+              }
             }}
-            className={`mt-5 border-2 border-dashed rounded-xl p-8 text-center transition-colors ${
+            className={`mt-5 border-2 border-dashed rounded-xl p-6 text-center transition-colors ${
               isDragging
                 ? 'border-indigo-500 bg-indigo-50/60 dark:bg-indigo-950/30'
                 : 'border-slate-300 dark:border-slate-700 hover:border-indigo-400 dark:hover:border-indigo-600'
             }`}
           >
-            <Upload className="w-8 h-8 mx-auto text-indigo-600 dark:text-indigo-400 mb-3" />
+            <Upload className="w-8 h-8 mx-auto text-indigo-600 dark:text-indigo-400 mb-2.5" />
             <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
-              Drag and drop a CSV dataset here
+              Drag and drop one or multiple CSV files here
             </p>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              Supports UTF-8 and ISO-8859-1 (latin1) files such as{' '}
-              <code className="font-mono">russia.csv</code> or{' '}
-              <code className="font-mono">USvideos.csv</code>.
+              Drop 1 CSV for custom column mapping, or drop 2+ CSVs to auto-merge/append into one dataset.
             </p>
             <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
               <button
@@ -554,7 +724,7 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
                 onClick={() => fileInputRef.current?.click()}
                 className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-600 rounded-lg transition-colors cursor-pointer"
               >
-                Browse CSV File
+                Browse CSV File(s)
               </button>
               <button
                 type="button"
@@ -569,7 +739,56 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
                 className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 rounded-lg transition-colors cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
-                Download Sample CSV (Dates + Views)
+                Download Sample CSV
+              </button>
+            </div>
+          </div>
+
+          {/* Sample Niche CSV Templates */}
+          <div className="mt-4 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+            <div className="min-w-0">
+              <div className="font-semibold text-slate-800 dark:text-slate-200">
+                Sample Niche CSV Templates
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                {NICHE_CSV_TEMPLATES.find((t) => t.id === selectedNicheTemplate)?.description}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <select
+                value={selectedNicheTemplate}
+                onChange={(e) =>
+                  setSelectedNicheTemplate(
+                    e.target.value as (typeof NICHE_CSV_TEMPLATES)[number]['id'],
+                  )
+                }
+                aria-label="Select sample niche CSV template"
+                className="px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 cursor-pointer"
+              >
+                {NICHE_CSV_TEMPLATES.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => {
+                  const res = downloadNicheTemplateCsv(selectedNicheTemplate);
+                  onNotify('success', 'Downloaded niche CSV template', `${res.filename} (${res.rowCount} rows)`);
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg cursor-pointer"
+              >
+                <Download className="w-3 h-3" />
+                CSV
+              </button>
+              <button
+                type="button"
+                onClick={handleLoadNicheTemplate}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg cursor-pointer"
+              >
+                <Plus className="w-3 h-3" />
+                Load
               </button>
             </div>
           </div>
@@ -635,6 +854,74 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
           </form>
         </section>
       </div>
+
+      {/* Multi-CSV Combine Banner */}
+      {stagedMultiCsv && multiCsvPreview && (
+        <section className="surface-card ring-1 ring-indigo-500/25 dark:ring-indigo-400/25 rounded-xl p-6 space-y-4">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-3 border-b border-slate-100 dark:border-slate-800">
+            <div>
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                Multi-CSV Batch Ready ({stagedMultiCsv.fileCount} files)
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                {stagedMultiCsv.fileNames.join(', ')} —{' '}
+                <span className="font-mono font-semibold text-indigo-600 dark:text-indigo-400">
+                  {multiCsvPreview.entry.lengths.length.toLocaleString()} combined titles
+                </span>
+                {multiCsvPreview.removedDuplicates > 0
+                  ? ` (${multiCsvPreview.removedDuplicates.toLocaleString()} duplicates skipped)`
+                  : ''}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setStagedMultiCsv(null)}
+                className="px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 rounded-lg cursor-pointer"
+              >
+                Cancel
+              </button>
+              {!activeDataset.isBuiltIn && activeDataset.records.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => handleCommitMultiCsv(true)}
+                  className="px-3.5 py-1.5 text-xs font-medium text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 rounded-lg hover:bg-indigo-50 dark:hover:bg-indigo-950/50 cursor-pointer"
+                >
+                  Append to Active ({activeDataset.name})
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => handleCommitMultiCsv(false)}
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg cursor-pointer"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                Save Combined Dataset
+              </button>
+            </div>
+          </div>
+
+          <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={multiCsvDedup}
+              onChange={(e) => setMultiCsvDedup(e.target.checked)}
+              className="rounded accent-indigo-600 w-3.5 h-3.5"
+            />
+            <span>Deduplicate exact titles across the combined CSV files</span>
+          </label>
+        </section>
+      )}
+
+      {/* YouTube RSS Feed & Watch URL Importer */}
+      <YouTubeImportCard
+        activeDataset={activeDataset}
+        onAddDataset={onAddDataset}
+        onUpdateDataset={onUpdateDataset}
+        onSendTitleToStudio={onSendTitleToStudio}
+        onNavigate={onNavigate}
+        onNotify={onNotify}
+      />
 
       {/* Staged CSV Mapping & Validation Preview */}
       {stagedCsv && stagedExtraction && (
@@ -1348,52 +1635,63 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
           </form>
         </section>
 
-        {/* Merge Two Datasets Card */}
+        {/* Merge Multiple Datasets Card */}
         <section className="xl:col-span-5 surface-card rounded-xl p-6">
           <div className="flex items-center gap-2 pb-4 border-b border-slate-100 dark:border-slate-800/80">
             <Layers className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
             <div>
               <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                Merge Two Datasets
+                Merge or Append Datasets
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Combine any two saved datasets into a single set.
+                Check 2 or more datasets below to combine them into a unified dataset.
               </p>
             </div>
           </div>
 
           <form onSubmit={handleCommitMerge} className="mt-4 space-y-3 text-xs">
-            <label className="block space-y-1">
-              <span className="text-slate-600 dark:text-slate-400 font-medium">Dataset A</span>
-              <select
-                value={mergeDsA?.id ?? ''}
-                onChange={(e) => setMergeSourceA(e.target.value)}
-                aria-label="Merge dataset A"
-                className="w-full px-2.5 py-1.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 cursor-pointer"
-              >
-                {datasets.map((ds) => (
-                  <option key={ds.id} value={ds.id}>
-                    {ds.name} ({ds.lengths.length.toLocaleString()})
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="block space-y-1">
-              <span className="text-slate-600 dark:text-slate-400 font-medium">Dataset B</span>
-              <select
-                value={mergeDsB?.id ?? ''}
-                onChange={(e) => setMergeSourceB(e.target.value)}
-                aria-label="Merge dataset B"
-                className="w-full px-2.5 py-1.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 cursor-pointer"
-              >
-                {datasets.map((ds) => (
-                  <option key={ds.id} value={ds.id}>
-                    {ds.name} ({ds.lengths.length.toLocaleString()})
-                  </option>
-                ))}
-              </select>
-            </label>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
+                <span className="font-medium">
+                  Select Datasets ({selectedMergeSources.length} selected)
+                </span>
+                {selectedMergeSources.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMergeIds([])}
+                    className="text-[11px] text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+              <div className="max-h-40 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/60">
+                {datasets.map((ds) => {
+                  const checked = selectedMergeIds.includes(ds.id);
+                  return (
+                    <label
+                      key={ds.id}
+                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 hover:bg-white dark:hover:bg-slate-800/60 cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleMergeSelection(ds.id)}
+                          className="rounded accent-indigo-600 w-3.5 h-3.5 shrink-0"
+                        />
+                        <span className="truncate font-medium text-slate-800 dark:text-slate-200">
+                          {ds.name}
+                        </span>
+                      </span>
+                      <span className="font-mono tabular-nums text-[11px] text-slate-400 shrink-0">
+                        {ds.lengths.length.toLocaleString()}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
 
             <label className="flex items-center gap-2 text-slate-700 dark:text-slate-300 cursor-pointer">
               <input
@@ -1420,7 +1718,9 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
               value={mergeName}
               onChange={(e) => setMergeName(e.target.value)}
               placeholder={
-                mergeDsA && mergeDsB ? `${mergeDsA.name} + ${mergeDsB.name}` : 'Merged Dataset Name'
+                selectedMergeSources.length >= 2
+                  ? `${selectedMergeSources.map((s) => s.name).slice(0, 2).join(' + ')}${selectedMergeSources.length > 2 ? ` (+${selectedMergeSources.length - 2})` : ''}`
+                  : 'Merged Dataset Name'
               }
               aria-label="Merged dataset name"
               className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
@@ -1428,11 +1728,11 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
 
             <button
               type="submit"
-              disabled={!mergeDsA || !mergeDsB || mergeDsA.id === mergeDsB.id}
+              disabled={selectedMergeSources.length < 2}
               className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-1.5 font-medium text-white bg-slate-900 dark:bg-indigo-500 hover:bg-slate-800 dark:hover:bg-indigo-600 rounded-lg disabled:opacity-40 cursor-pointer"
             >
               <Layers className="w-3.5 h-3.5" />
-              Merge into New Dataset
+              Merge {selectedMergeSources.length >= 2 ? `${selectedMergeSources.length} Datasets` : 'Selected Datasets'}
             </button>
           </form>
         </section>

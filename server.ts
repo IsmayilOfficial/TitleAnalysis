@@ -472,6 +472,193 @@ async function startServer() {
     }
   });
 
+  // Strict YouTube RSS feed import (allowlisted youtube.com endpoints only)
+  app.post('/api/youtube/feed', async (req, res) => {
+    const body = req.body as { input?: unknown };
+    if (typeof body?.input !== 'string' || !body.input.trim()) {
+      res.status(400).json({
+        error: 'Enter a YouTube channel URL, @handle, UC... channel ID, or playlist ID.',
+      });
+      return;
+    }
+
+    const { parseYouTubeFeedTarget, parseYouTubeFeedXml } = await import(
+      './src/lib/youtubeImport'
+    );
+    const target = parseYouTubeFeedTarget(body.input);
+    if (!target) {
+      res.status(400).json({
+        error:
+          'Invalid input. Only YouTube channel URLs, @handles, UC... channel IDs, or playlist IDs are accepted.',
+      });
+      return;
+    }
+
+    try {
+      let feedUrl: string;
+      if (target.kind === 'handle') {
+        const pageRes = await fetch(target.pageUrl, {
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (compatible; TitleAnalysisStudio/1.0)',
+            Accept: 'text/html',
+          },
+          signal: AbortSignal.timeout(7000),
+          redirect: 'error',
+        });
+        if (!pageRes.ok) {
+          res.status(502).json({
+            error: `Could not resolve YouTube handle (${pageRes.status}). Try pasting the UC... channel ID or RSS XML instead.`,
+          });
+          return;
+        }
+        const html = (await pageRes.text()).slice(0, 260_000);
+        const idMatch =
+          html.match(/<meta\s+itemprop=["']identifier["']\s+content=["'](UC[A-Za-z0-9_-]{20,28})["']/i) ??
+          html.match(/"externalId"\s*:\s*"(UC[A-Za-z0-9_-]{20,28})"/i) ??
+          html.match(/feeds\/videos\.xml\?channel_id=(UC[A-Za-z0-9_-]{20,28})/i);
+        if (!idMatch) {
+          res.status(404).json({
+            error:
+              'Could not extract channel ID from that @handle page. Try pasting the channel UC... ID or RSS URL directly.',
+          });
+          return;
+        }
+        feedUrl = `https://www.youtube.com/feeds/videos.xml?channel_id=${encodeURIComponent(idMatch[1])}`;
+      } else {
+        feedUrl = target.feedUrl;
+      }
+
+      const xmlRes = await fetch(feedUrl, {
+        headers: { Accept: 'application/atom+xml, application/xml, text/xml' },
+        signal: AbortSignal.timeout(7000),
+        redirect: 'error',
+      });
+      if (!xmlRes.ok) {
+        res.status(502).json({
+          error: `YouTube RSS feed returned HTTP ${xmlRes.status}. Verify the channel or playlist ID.`,
+        });
+        return;
+      }
+
+      const xmlText = (await xmlRes.text()).slice(0, 1_000_000);
+      const parsed = parseYouTubeFeedXml(xmlText);
+      if (parsed.items.length === 0) {
+        res.status(404).json({
+          error: 'Feed loaded cleanly, but no video entries were found.',
+        });
+        return;
+      }
+
+      res.json({
+        channelTitle: parsed.channelTitle,
+        channelId: parsed.channelId ?? null,
+        feedUrl,
+        items: parsed.items,
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Unable to reach YouTube feed.';
+      res.status(502).json({
+        error: `YouTube RSS fetch failed (${message}). You can also paste raw RSS XML directly into the importer.`,
+      });
+    }
+  });
+
+  // Strict YouTube Watch URL oEmbed inspector (allowlisted video IDs only)
+  app.post('/api/youtube/inspect', async (req, res) => {
+    const body = req.body as { urls?: unknown };
+    if (!Array.isArray(body?.urls) || body.urls.length === 0) {
+      res.status(400).json({ error: 'Provide up to 25 YouTube watch URLs or video IDs.' });
+      return;
+    }
+
+    const { extractYouTubeVideoId } = await import('./src/lib/youtubeImport');
+    const rawList = body.urls
+      .filter((u): u is string => typeof u === 'string')
+      .map((u) => u.trim())
+      .filter(Boolean)
+      .slice(0, 25);
+
+    const uniqueIds: string[] = [];
+    const seenIds = new Set<string>();
+    const failed: Array<{ input: string; reason: string }> = [];
+
+    for (const raw of rawList) {
+      const id = extractYouTubeVideoId(raw);
+      if (!id) {
+        failed.push({ input: raw, reason: 'Not a valid YouTube watch URL or video ID.' });
+        continue;
+      }
+      if (!seenIds.has(id)) {
+        seenIds.add(id);
+        uniqueIds.push(id);
+      }
+    }
+
+    if (uniqueIds.length === 0) {
+      res.status(400).json({
+        error: 'No valid YouTube watch URLs or video IDs found.',
+        failed,
+      });
+      return;
+    }
+
+    const items: Array<{
+      videoId: string;
+      title: string;
+      authorName?: string;
+      url: string;
+    }> = [];
+
+    await Promise.all(
+      uniqueIds.map(async (videoId) => {
+        const canonicalWatch = `https://www.youtube.com/watch?v=${videoId}`;
+        const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(canonicalWatch)}&format=json`;
+        try {
+          const oRes = await fetch(oembedUrl, {
+            headers: { Accept: 'application/json' },
+            signal: AbortSignal.timeout(6000),
+            redirect: 'error',
+          });
+          if (!oRes.ok) {
+            failed.push({
+              input: canonicalWatch,
+              reason: `YouTube returned HTTP ${oRes.status}.`,
+            });
+            return;
+          }
+          const json = (await oRes.json()) as {
+            title?: unknown;
+            author_name?: unknown;
+          };
+          if (typeof json.title !== 'string' || !json.title.trim()) {
+            failed.push({
+              input: canonicalWatch,
+              reason: 'Missing title in video metadata.',
+            });
+            return;
+          }
+          items.push({
+            videoId,
+            title: json.title.trim(),
+            authorName:
+              typeof json.author_name === 'string' && json.author_name.trim()
+                ? json.author_name.trim()
+                : undefined,
+            url: canonicalWatch,
+          });
+        } catch (err) {
+          failed.push({
+            input: canonicalWatch,
+            reason: err instanceof Error ? err.message : 'Network error',
+          });
+        }
+      }),
+    );
+
+    res.json({ items, failed });
+  });
+
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({

@@ -357,6 +357,116 @@ export function mergeTwoDatasets(
 }
 
 /**
+ * Combines 2 or more saved datasets into a single dataset with optional exact-title deduplication.
+ */
+export function mergeMultipleDatasets(
+  sources: DatasetEntry[],
+  options: { name: string; deduplicate: boolean },
+): { entry: DatasetEntry; removedDuplicates: number; isLengthOnly: boolean } {
+  if (sources.length === 0) {
+    throw new Error('At least one dataset is required to merge.');
+  }
+  if (sources.length === 1) {
+    const solo = sources[0];
+    return { entry: solo, removedDuplicates: 0, isLengthOnly: solo.records.length === 0 };
+  }
+  if (sources.length === 2) {
+    return mergeTwoDatasets(sources[0], sources[1], options);
+  }
+
+  const now = new Date().toISOString();
+  const allHaveRecords = sources.every((ds) => ds.records.length > 0);
+  const defaultName = sources.map((s) => s.name).slice(0, 3).join(' + ') + (sources.length > 3 ? ` (+${sources.length - 3})` : '');
+
+  if (!allHaveRecords) {
+    const lengths = sources.flatMap((ds) => ds.lengths).slice(0, MAX_CSV_ROWS);
+    return {
+      isLengthOnly: true,
+      removedDuplicates: 0,
+      entry: {
+        id: `merge-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: options.name.trim() || defaultName,
+        description: `Numeric-only merge across ${sources.length} datasets (${lengths.length.toLocaleString()} rows).`,
+        provenance: 'synthetic-baseline',
+        isBuiltIn: false,
+        createdAt: now,
+        updatedAt: now,
+        lengths,
+        records: [],
+        quality: {
+          totalRowsDetected: lengths.length,
+          validCount: lengths.length,
+          emptyRows: 0,
+          invalidRows: 0,
+          duplicateCount: 0,
+          uniqueTitleCount: 0,
+          truncated: false,
+          maxRowLimit: MAX_CSV_ROWS,
+          titleColumn: 'merged_lengths',
+        },
+      },
+    };
+  }
+
+  const combinedRaw = sources.flatMap((ds) => ds.records);
+  const seen = new Set<string>();
+  const records: TitleRecord[] = [];
+  let removedDuplicates = 0;
+
+  for (const rec of combinedRaw) {
+    if (records.length >= MAX_CSV_ROWS) break;
+    if (options.deduplicate) {
+      const key = rec.title.trim().toLowerCase();
+      if (seen.has(key)) {
+        removedDuplicates++;
+        continue;
+      }
+      seen.add(key);
+    }
+    records.push({
+      ...rec,
+      id: records.length,
+    });
+  }
+
+  const outcomeColumn = sources.find((s) => s.quality.outcomeColumn)?.quality.outcomeColumn;
+  const dateColumn = sources.find((s) => s.quality.dateColumn)?.quality.dateColumn;
+
+  const baseQuality: DatasetQualityReport = {
+    totalRowsDetected: combinedRaw.length,
+    validCount: records.length,
+    emptyRows: 0,
+    invalidRows: 0,
+    duplicateCount: 0,
+    uniqueTitleCount: 0,
+    truncated: combinedRaw.length > MAX_CSV_ROWS,
+    maxRowLimit: MAX_CSV_ROWS,
+    encoding: 'utf-8',
+    titleColumn: 'merged_titles',
+    dateColumn,
+    outcomeColumn,
+    deduplicatedRows: removedDuplicates,
+  };
+
+  return {
+    isLengthOnly: false,
+    removedDuplicates,
+    entry: {
+      id: `merge-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: options.name.trim() || defaultName,
+      description: `Merged ${sources.length} datasets (${records.length.toLocaleString()} titles${removedDuplicates > 0 ? `; ${removedDuplicates.toLocaleString()} exact duplicates removed` : ''}).`,
+      provenance: 'imported-csv',
+      isBuiltIn: false,
+      createdAt: now,
+      updatedAt: now,
+      lengths: records.map((r) => r.length),
+      records,
+      quality: recomputeDatasetQuality(records, baseQuality),
+    },
+  };
+}
+
+/**
  * Remaps a dataset's active outcome metric (`record.views` & `quality.outcomeColumn`)
  * to another pre-extracted numeric column without requiring CSV re-upload.
  */

@@ -1,4 +1,5 @@
 import {
+  AbExperimentEntry,
   AnalystMessage,
   DatasetEntry,
   FullStats,
@@ -784,6 +785,59 @@ export function exportGeneratedVariationsMarkdown(
 
   const filename = `titleanalysis_generated_variations_${slugify(datasetName)}.md`;
   triggerFileDownload(lines.join('\n'), filename, 'text/markdown;charset=utf-8;');
+  return filename;
+}
+
+export function exportAbExperimentsCsv(experiments: AbExperimentEntry[]): string {
+  const lines = [
+    'experiment_id,label,start_date,status,winner,variant_a,variant_b,checkpoint_date,checkpoint_label,views_a,views_b,ctr_a_pct,ctr_b_pct,watch_share_a_pct,watch_share_b_pct,notes',
+  ];
+
+  for (const exp of experiments) {
+    const cps =
+      exp.checkpoints && exp.checkpoints.length > 0
+        ? exp.checkpoints
+        : [
+            {
+              id: 'summary',
+              recordedAt: exp.updatedAt.slice(0, 10) || exp.startDate,
+              label: 'Latest',
+              viewsA: exp.viewsA,
+              viewsB: exp.viewsB,
+              ctrA: exp.ctrA,
+              ctrB: exp.ctrB,
+              watchShareA: exp.watchShareA,
+              watchShareB: exp.watchShareB,
+              note: exp.notes,
+            },
+          ];
+
+    for (const cp of cps) {
+      lines.push(
+        [
+          escapeCsvField(exp.id),
+          escapeCsvField(exp.label),
+          escapeCsvField(exp.startDate),
+          escapeCsvField(exp.status),
+          escapeCsvField(exp.winner ?? ''),
+          escapeCsvField(exp.variantA),
+          escapeCsvField(exp.variantB),
+          escapeCsvField(cp.recordedAt),
+          escapeCsvField(cp.label ?? ''),
+          cp.viewsA ?? '',
+          cp.viewsB ?? '',
+          cp.ctrA ?? '',
+          cp.ctrB ?? '',
+          cp.watchShareA ?? '',
+          cp.watchShareB ?? '',
+          escapeCsvField(cp.note ?? exp.notes ?? ''),
+        ].join(','),
+      );
+    }
+  }
+
+  const filename = `titleanalysis_ab_experiments_${new Date().toISOString().slice(0, 10)}.csv`;
+  triggerFileDownload(lines.join('\n'), filename, 'text/csv;charset=utf-8;');
   return filename;
 }
 

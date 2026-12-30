@@ -49,13 +49,6 @@ interface AiAnalystPageProps {
   disabledDefaultStopWords: string[];
 }
 
-const BASE_SUGGESTED_QUESTIONS = [
-  'Summarize the distribution shape, central tendency, and spread of this dataset.',
-  'What character-length range covers the middle 50% of titles, and how skewed is the tail?',
-  'Explain the Tukey outlier thresholds and what the extreme short or long values represent.',
-  'Which keywords or structural patterns stand out most, and what caveats should I keep in mind?',
-];
-
 export const AiAnalystPage: React.FC<AiAnalystPageProps> = ({
   dataset,
   datasets,
@@ -69,6 +62,10 @@ export const AiAnalystPage: React.FC<AiAnalystPageProps> = ({
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [compareDatasetId, setCompareDatasetId] = useState<string>('');
+  const [promptCategory, setPromptCategory] = useState<
+    'all' | 'distribution' | 'outcomes' | 'content' | 'workflow'
+  >('all');
+  const [showPromptLibrary, setShowPromptLibrary] = useState(false);
   const [serviceStatus, setServiceStatus] = useState<'checking' | 'available' | 'unconfigured'>(
     'checking',
   );
@@ -563,21 +560,6 @@ export const AiAnalystPage: React.FC<AiAnalystPageProps> = ({
     compareContext,
   ]);
 
-  const suggestedQuestions = useMemo(() => {
-    const dynamic: string[] = [];
-    if (outcomeCorrelation.hasOutcomes) {
-      dynamic.push(
-        `How do title length and structural patterns correlate with ${outcomeCorrelation.outcomeLabel} in this dataset?`,
-      );
-    }
-    if (compareContext) {
-      dynamic.push(
-        `How does ${dataset.name} compare statistically and lexically against ${compareContext.name}?`,
-      );
-    }
-    return [...dynamic, ...BASE_SUGGESTED_QUESTIONS].slice(0, 4);
-  }, [outcomeCorrelation.hasOutcomes, outcomeCorrelation.outcomeLabel, compareContext, dataset.name]);
-
   const askQuestion = async (questionText: string) => {
     const trimmed = questionText.trim();
     if (!trimmed || !datasetContext || loading) return;
@@ -703,6 +685,98 @@ export const AiAnalystPage: React.FC<AiAnalystPageProps> = ({
     ]);
   };
 
+  const chartTakeaways = useMemo(() => {
+    if (!stats) return [];
+    const items: Array<{ label: string; takeaway: string; prompt: string }> = [
+      {
+        label: 'Length Core Band',
+        takeaway: `50% of titles sit between ${Math.round(stats.q1)}–${Math.round(stats.q3)} chars (median ${stats.median.toFixed(1)}, G1 ${stats.skewness !== null ? stats.skewness.toFixed(2) : 'n/a'}).`,
+        prompt:
+          'Interpret the core IQR band, skewness, and whether our typical title length risks truncation on mobile.',
+      },
+      {
+        label: 'Outliers & Normality',
+        takeaway: `${stats.outliers.totalOutlierCount.toLocaleString()} Tukey outliers (${stats.outliers.outlierPercentage.toFixed(1)}%); normality is ${normality?.isNormal05 ? 'consistent' : 'non-normal'}.`,
+        prompt:
+          'Explain our Tukey outlier rate and normality test results in plain terms, plus what causes extreme titles.',
+      },
+    ];
+
+    if (outcomeCorrelation.hasOutcomes && outcomeCorrelation.spearman) {
+      items.push({
+        label: 'Outcome Correlation',
+        takeaway: `Length vs ${outcomeCorrelation.outcomeLabel} Spearman r = ${outcomeCorrelation.spearman.coefficient.toFixed(2)} (p = ${outcomeCorrelation.spearman.pValue < 0.001 ? '<0.001' : outcomeCorrelation.spearman.pValue.toFixed(3)}).`,
+        prompt: `What does our Spearman length correlation with ${outcomeCorrelation.outcomeLabel} and content pillar performance tell us about the next upload?`,
+      });
+    }
+
+    if (contentPillars && contentPillars.pillars.length > 0) {
+      const top = contentPillars.pillars[0];
+      items.push({
+        label: 'Top Content Pillar',
+        takeaway: `"${top.label}" leads with ${top.count} titles (${top.sharePct.toFixed(0)}%, avg ${top.meanLength.toFixed(0)} ch).`,
+        prompt:
+          'Compare our top content pillars and hook archetypes, and identify which underused combination looks strongest.',
+      });
+    }
+
+    return items;
+  }, [stats, normality, outcomeCorrelation, contentPillars]);
+
+  const promptLibrary = useMemo(
+    () => [
+      {
+        category: 'distribution' as const,
+        label: 'Shape & IQR',
+        text: 'Summarize the distribution shape, central tendency, and IQR spread of this dataset.',
+      },
+      {
+        category: 'distribution' as const,
+        label: 'Outlier Diagnostics',
+        text: 'Explain the Tukey outlier thresholds and what the extreme short or long titles have in common.',
+      },
+      {
+        category: 'outcomes' as const,
+        label: 'Sweet Spot & Regression',
+        text: `Analyze how title length and structural patterns relate to ${outcomeCorrelation.outcomeLabel} based on regression and VIF checks.`,
+      },
+      {
+        category: 'outcomes' as const,
+        label: 'Top vs Bottom 25%',
+        text: 'Contrast the top-performing titles against underperformers across length, hooks, and keywords.',
+      },
+      {
+        category: 'content' as const,
+        label: 'Pillars & Hook Archetypes',
+        text: 'Break down our strongest content pillars and hook archetypes, and highlight any gaps.',
+      },
+      {
+        category: 'content' as const,
+        label: 'Rising Keywords & Seasonality',
+        text: 'Which keywords are rising recently or shifting by weekday/month, and how should we test them safely?',
+      },
+      {
+        category: 'workflow' as const,
+        label: 'Next 5 Video Angles',
+        text: 'Propose 5 concrete editorial headline directions grounded strictly in our highest-performing length band and patterns.',
+      },
+      {
+        category: 'workflow' as const,
+        label: 'Snapshot Trend & Caveats',
+        text: 'Review any 30-day snapshot trends, sample-size caveats, and next A/B experiments to prioritize.',
+      },
+    ],
+    [outcomeCorrelation.outcomeLabel],
+  );
+
+  const visiblePrompts = useMemo(
+    () =>
+      promptCategory === 'all'
+        ? promptLibrary
+        : promptLibrary.filter((p) => p.category === promptCategory),
+    [promptLibrary, promptCategory],
+  );
+
   if (!stats || !datasetContext) {
     return (
       <div className="surface-card rounded-xl p-8 text-center text-sm text-slate-500 dark:text-slate-400">
@@ -816,6 +890,38 @@ export const AiAnalystPage: React.FC<AiAnalystPageProps> = ({
           </div>
         </div>
 
+        {/* Auto Chart Takeaways */}
+        {chartTakeaways.length > 0 && (
+          <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800/80 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-slate-800 dark:text-slate-200 inline-flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                Auto Chart Takeaways
+              </span>
+              <span className="text-[11px] text-slate-400">
+                Click any takeaway to explore with Analyst
+              </span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {chartTakeaways.map((t) => (
+                <button
+                  key={t.label}
+                  type="button"
+                  onClick={() => askQuestion(t.prompt)}
+                  className="p-2.5 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 hover:border-indigo-400 dark:hover:border-indigo-600 text-left text-xs transition-colors cursor-pointer"
+                >
+                  <div className="font-semibold text-indigo-700 dark:text-indigo-300">
+                    {t.label}
+                  </div>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5 leading-relaxed">
+                    {t.takeaway}
+                  </p>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         {serviceStatus === 'unconfigured' && (
           <div className="mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-300">
             <div className="flex items-start gap-2.5">
@@ -843,30 +949,74 @@ export const AiAnalystPage: React.FC<AiAnalystPageProps> = ({
 
       {/* Conversation Workspace */}
       <section className="surface-card rounded-xl p-6 flex flex-col gap-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800/80">
+          <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+            Analyst Prompt Library
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { id: 'all', label: 'All' },
+                { id: 'distribution', label: 'Distribution' },
+                { id: 'outcomes', label: 'Outcomes' },
+                { id: 'content', label: 'Hooks & Keywords' },
+                { id: 'workflow', label: 'Strategy' },
+              ] as const
+            ).map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => {
+                  setPromptCategory(cat.id);
+                  if (messages.length > 0) setShowPromptLibrary(true);
+                }}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${
+                  promptCategory === cat.id
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                }`}
+              >
+                {cat.label}
+              </button>
+            ))}
+            {messages.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowPromptLibrary((v) => !v)}
+                className="px-2 py-1 text-[11px] text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+              >
+                {showPromptLibrary ? 'Hide Prompts' : 'Browse Prompts'}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {(messages.length === 0 || showPromptLibrary) && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {visiblePrompts.map((p) => (
+              <button
+                key={p.label}
+                type="button"
+                onClick={() => {
+                  setShowPromptLibrary(false);
+                  askQuestion(p.text);
+                }}
+                className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-indigo-400 dark:hover:border-indigo-600 text-left text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
+              >
+                <div className="font-semibold text-indigo-600 dark:text-indigo-400 text-[11px]">
+                  {p.label}
+                </div>
+                <div className="mt-0.5 text-slate-700 dark:text-slate-200">{p.text}</div>
+              </button>
+            ))}
+          </div>
+        )}
+
         {messages.length === 0 ? (
-          <div className="py-4 space-y-4">
-            <p className="text-xs font-medium text-slate-600 dark:text-slate-400">
-              Ask a question about <span className="font-semibold">{dataset.name}</span>
-              {compareContext ? (
-                <>
-                  {' '}
-                  compared against <span className="font-semibold">{compareContext.name}</span>
-                </>
-              ) : null}{' '}
-              or pick a prompt below:
-            </p>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {suggestedQuestions.map((q) => (
-                <button
-                  key={q}
-                  type="button"
-                  onClick={() => askQuestion(q)}
-                  className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-indigo-400 dark:hover:border-indigo-600 text-left text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
-                >
-                  {q}
-                </button>
-              ))}
-            </div>
+          <div className="py-2 text-xs text-slate-500 dark:text-slate-400">
+            Select a prompt above or ask your own question about{' '}
+            <span className="font-semibold">{dataset.name}</span>
+            {compareContext ? ` vs ${compareContext.name}` : ''}.
           </div>
         ) : (
           <div className="space-y-4 max-h-[520px] overflow-y-auto pr-1">

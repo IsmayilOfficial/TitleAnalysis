@@ -339,19 +339,36 @@ export interface AnalystMessage {
   isOfflineSummary?: boolean;
 }
 
+export interface AbExperimentCheckpoint {
+  id: string;
+  recordedAt: string;
+  label?: string;
+  viewsA?: number;
+  viewsB?: number;
+  ctrA?: number;
+  ctrB?: number;
+  watchShareA?: number;
+  watchShareB?: number;
+  note?: string;
+}
+
 export interface AbExperimentEntry {
   id: string;
   label: string;
   variantA: string;
   variantB: string;
   startDate: string;
+  endDate?: string;
   status: 'running' | 'completed';
   viewsA?: number;
   viewsB?: number;
   ctrA?: number;
   ctrB?: number;
+  watchShareA?: number;
+  watchShareB?: number;
   winner?: 'A' | 'B' | 'tie';
   notes?: string;
+  checkpoints?: AbExperimentCheckpoint[];
   createdAt: string;
   updatedAt: string;
 }
