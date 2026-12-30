@@ -458,6 +458,20 @@ export interface RegressionCoefficient {
   significant05: boolean;
 }
 
+export interface RegressionResidualPoint {
+  fitted: number;
+  residual: number;
+  title: string;
+  length: number;
+}
+
+export interface VifWarning {
+  id: string;
+  label: string;
+  vif: number;
+  level: 'moderate' | 'high';
+}
+
 export interface MultipleRegressionResult {
   n: number;
   outcomeLabel: string;
@@ -469,6 +483,8 @@ export interface MultipleRegressionResult {
   coefficients: RegressionCoefficient[];
   omittedPredictors: string[];
   interpretation: string;
+  residuals: RegressionResidualPoint[];
+  vifWarnings: VifWarning[];
 }
 
 /**
@@ -622,6 +638,7 @@ export function runPatternOutcomeRegression(
   );
 
   let sse = 0;
+  const allResiduals: RegressionResidualPoint[] = [];
   for (let i = 0; i < n; i++) {
     let yHat = beta[0];
     for (let j = 0; j < activePredictors.length; j++) {
@@ -629,7 +646,23 @@ export function runPatternOutcomeRegression(
     }
     const err = y[i] - yHat;
     sse += err * err;
+    allResiduals.push({
+      fitted: yHat,
+      residual: err,
+      title: valid[i].title,
+      length: valid[i].length,
+    });
   }
+
+  // Deterministic cap for smooth SVG rendering
+  const maxResidualPoints = 600;
+  const residuals: RegressionResidualPoint[] =
+    allResiduals.length <= maxResidualPoints
+      ? allResiduals
+      : Array.from(
+          { length: maxResidualPoints },
+          (_, idx) => allResiduals[Math.floor((idx * allResiduals.length) / maxResidualPoints)],
+        );
 
   const kPredictors = activePredictors.length;
   const dfResid = n - kPredictors - 1;
@@ -642,6 +675,56 @@ export function runPatternOutcomeRegression(
   const fStatistic =
     kPredictors > 0 && mse > 1e-12 ? ssr / kPredictors / mse : 0;
   const fPValue = fUpperTailPValue(fStatistic, kPredictors, dfResid);
+
+  // Compute Variance Inflation Factors (VIF_j = diag(R^{-1})_j) for multicollinearity diagnostics
+  const vifWarnings: VifWarning[] = [];
+  if (kPredictors >= 2) {
+    const pMeans = activePredictors.map(
+      (pred) => pred.values.reduce((acc, v) => acc + v, 0) / n,
+    );
+    const pStds = activePredictors.map((pred, j) => {
+      let s = 0;
+      for (let i = 0; i < n; i++) {
+        const d = pred.values[i] - pMeans[j];
+        s += d * d;
+      }
+      return Math.sqrt(s / n);
+    });
+    const corrMat: number[][] = Array.from({ length: kPredictors }, (_, a) =>
+      Array.from({ length: kPredictors }, (_, b) => {
+        if (a === b) return 1;
+        if (pStds[a] < 1e-12 || pStds[b] < 1e-12) return 0;
+        let cov = 0;
+        for (let i = 0; i < n; i++) {
+          cov +=
+            (activePredictors[a].values[i] - pMeans[a]) *
+            (activePredictors[b].values[i] - pMeans[b]);
+        }
+        return cov / (n * pStds[a] * pStds[b]);
+      }),
+    );
+    let invCorr = invertMatrix(corrMat);
+    if (!invCorr) {
+      const stabilizedCorr = corrMat.map((r, idx) =>
+        r.map((v, j) => (idx === j ? v + 1e-3 : v)),
+      );
+      invCorr = invertMatrix(stabilizedCorr);
+    }
+    if (invCorr) {
+      for (let j = 0; j < kPredictors; j++) {
+        const vif = Math.min(999.9, invCorr[j][j]);
+        if (Number.isFinite(vif) && vif >= 5) {
+          vifWarnings.push({
+            id: activePredictors[j].id,
+            label: activePredictors[j].label,
+            vif,
+            level: vif >= 10 ? 'high' : 'moderate',
+          });
+        }
+      }
+      vifWarnings.sort((a, b) => b.vif - a.vif);
+    }
+  }
 
   const coefficients: RegressionCoefficient[] = activePredictors.map((pred, idx) => {
     const est = beta[idx + 1];
@@ -685,6 +768,8 @@ export function runPatternOutcomeRegression(
     coefficients,
     omittedPredictors,
     interpretation,
+    residuals,
+    vifWarnings,
   };
 }
 
@@ -840,3 +925,167 @@ export function runMultiGroupOmnibusTests(
 
   return { anova, kruskalWallis, interpretation };
 }
+
+// --- 5. Post-Hoc Pairwise Comparisons (Games-Howell & Holm-Bonferroni) ---
+
+/**
+ * Standard normal range CDF P(R_k <= q) computed via composite Simpson quadrature
+ * over [-6, 6] for k groups (accurate to ~1e-4 for k in [2, 10]).
+ */
+function normalStudentizedRangeCdf(q: number, k: number): number {
+  if (q <= 0 || k < 2) return 0;
+  const a = -6;
+  const b = 6;
+  const steps = 64; // even number for Simpson's rule
+  const h = (b - a) / steps;
+  const invSqrt2Pi = 1 / Math.sqrt(2 * Math.PI);
+
+  let sum = 0;
+  for (let i = 0; i <= steps; i++) {
+    const x = a + i * h;
+    const phi = invSqrt2Pi * Math.exp(-0.5 * x * x);
+    const diff = Math.max(0, normalCdf(x + q) - normalCdf(x));
+    const fx = k * phi * Math.pow(diff, k - 1);
+    const w = i === 0 || i === steps ? 1 : i % 2 === 1 ? 4 : 2;
+    sum += w * fx;
+  }
+  return Math.max(0, Math.min(1, (h / 3) * sum));
+}
+
+/**
+ * Upper-tail Studentized range p-value for Games-Howell post-hoc test.
+ * Uses small-df scaling factor q_eff = q * (1 - 1 / (4*df)) when df is small
+ * and matches exact normal Studentized range for large df.
+ */
+export function gamesHowellPValue(q: number, k: number, df: number): number {
+  if (!Number.isFinite(q) || q <= 0 || k < 2) return 1;
+  const scale = df > 4 && df < 1000 ? 1 - 1 / (4 * df) : df <= 4 ? 0.85 : 1;
+  const cdf = normalStudentizedRangeCdf(q * scale, k);
+  return Math.max(0, Math.min(1, 1 - cdf));
+}
+
+function gamesHowellCriticalQ(k: number, df: number, alpha = 0.05): number {
+  const scale = df > 4 && df < 1000 ? 1 - 1 / (4 * df) : df <= 4 ? 0.85 : 1;
+  let lo = 1.5;
+  let hi = 7.5;
+  for (let iter = 0; iter < 28; iter++) {
+    const mid = (lo + hi) / 2;
+    if (normalStudentizedRangeCdf(mid * scale, k) < 1 - alpha) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  return (lo + hi) / 2;
+}
+
+export interface PostHocPairResult {
+  groupA: string;
+  groupB: string;
+  meanA: number;
+  meanB: number;
+  meanDiff: number; // groupB - groupA
+  seGamesHowell: number;
+  welchDf: number;
+  qStatistic: number;
+  gamesHowellP: number;
+  gamesHowellCiLow: number;
+  gamesHowellCiHigh: number;
+  gamesHowellSig05: boolean;
+  welchRawP: number;
+  holmAdjustedP: number;
+  holmSig05: boolean;
+}
+
+export interface PostHocResult {
+  kGroups: number;
+  pairCount: number;
+  pairs: PostHocPairResult[];
+  interpretation: string;
+}
+
+/**
+ * Computes all-pairwise Games-Howell and Holm-Bonferroni step-down adjusted
+ * Welch t post-hoc comparisons across 3+ datasets.
+ */
+export function runPostHocPairwiseTests(
+  groups: Array<{ name: string; values: number[] }>,
+): PostHocResult | null {
+  const validGroups = groups.filter((g) => g.values.length >= 2);
+  const k = validGroups.length;
+  if (k < 3) return null;
+
+  const summaries = validGroups.map((g) => {
+    const n = g.values.length;
+    let sum = 0;
+    for (let i = 0; i < n; i++) sum += g.values[i];
+    const mean = sum / n;
+    let ss = 0;
+    for (let i = 0; i < n; i++) {
+      const d = g.values[i] - mean;
+      ss += d * d;
+    }
+    const variance = ss / (n - 1);
+    return { name: g.name, n, mean, variance };
+  });
+
+  const rawPairs: PostHocPairResult[] = [];
+  for (let i = 0; i < k; i++) {
+    for (let j = i + 1; j < k; j++) {
+      const a = summaries[i];
+      const b = summaries[j];
+      const meanDiff = b.mean - a.mean;
+      const va = a.variance / a.n;
+      const vb = b.variance / b.n;
+      const seDiff = Math.sqrt(Math.max(1e-18, va + vb));
+      const seGH = Math.sqrt(Math.max(1e-18, 0.5 * (va + vb)));
+      const denomDf =
+        (va * va) / Math.max(1, a.n - 1) + (vb * vb) / Math.max(1, b.n - 1);
+      const df = denomDf > 1e-18 ? ((va + vb) * (va + vb)) / denomDf : a.n + b.n - 2;
+
+      const tStat = meanDiff / seDiff;
+      const welchRawP = studentTTwoTailedPValue(tStat, df);
+      const qStat = Math.abs(meanDiff) / seGH;
+      const ghP = gamesHowellPValue(qStat, k, df);
+      const qCrit = gamesHowellCriticalQ(k, df, 0.05);
+      const margin = qCrit * seGH;
+
+      rawPairs.push({
+        groupA: a.name,
+        groupB: b.name,
+        meanA: a.mean,
+        meanB: b.mean,
+        meanDiff,
+        seGamesHowell: seGH,
+        welchDf: df,
+        qStatistic: qStat,
+        gamesHowellP: ghP,
+        gamesHowellCiLow: meanDiff - margin,
+        gamesHowellCiHigh: meanDiff + margin,
+        gamesHowellSig05: ghP < 0.05,
+        welchRawP,
+        holmAdjustedP: welchRawP,
+        holmSig05: false,
+      });
+    }
+  }
+
+  // Holm-Bonferroni step-down adjustment on Welch raw p-values
+  const m = rawPairs.length;
+  const order = rawPairs.map((_, idx) => idx).sort((a, b) => rawPairs[a].welchRawP - rawPairs[b].welchRawP);
+  let runningMax = 0;
+  for (let rank = 0; rank < m; rank++) {
+    const idx = order[rank];
+    const adj = Math.min(1, rawPairs[idx].welchRawP * (m - rank));
+    runningMax = Math.max(runningMax, adj);
+    rawPairs[idx].holmAdjustedP = runningMax;
+    rawPairs[idx].holmSig05 = runningMax < 0.05;
+  }
+
+  const ghSigCount = rawPairs.filter((p) => p.gamesHowellSig05).length;
+  const holmSigCount = rawPairs.filter((p) => p.holmSig05).length;
+  const interpretation = `Evaluated ${m} pairwise comparisons across ${k} datasets controlling family-wise error rate (α = 0.05). Games-Howell flags ${ghSigCount}/${m} pairs significant; Holm-Bonferroni adjusted Welch tests flag ${holmSigCount}/${m} pairs significant.`;
+
+  return { kGroups: k, pairCount: m, pairs: rawPairs, interpretation };
+}
+

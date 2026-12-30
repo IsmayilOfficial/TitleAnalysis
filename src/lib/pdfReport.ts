@@ -21,6 +21,7 @@ import {
   MultipleRegressionResult,
   NormalityTestResult,
   OmnibusComparisonResult,
+  PostHocResult,
 } from './advancedStats';
 
 export interface PdfSectionOptions {
@@ -40,6 +41,7 @@ export interface PdfSectionOptions {
   comparisonMatrix: boolean;
   hypothesisTests: boolean;
   omnibusTests: boolean;
+  postHocTests: boolean;
 }
 
 export const DEFAULT_PDF_SECTIONS: PdfSectionOptions = {
@@ -59,6 +61,7 @@ export const DEFAULT_PDF_SECTIONS: PdfSectionOptions = {
   comparisonMatrix: true,
   hypothesisTests: true,
   omnibusTests: true,
+  postHocTests: true,
 };
 
 export interface PdfReportInput {
@@ -72,6 +75,7 @@ export interface PdfReportInput {
   bootstrapCis?: BootstrapCiResult | null;
   regression?: MultipleRegressionResult | null;
   omnibus?: OmnibusComparisonResult | null;
+  postHoc?: PostHocResult | null;
   scoredVariations: Array<{
     analysis: SingleTitleAnalysis;
     readability: ReadabilityAnalysis;
@@ -1798,6 +1802,68 @@ export function buildStatisticalPdfDocument(input: PdfReportInput): jsPDF {
       doc.text(wrappedOm, 14, y);
       y += wrappedOm.length * 3.6 + 6;
     }
+  }
+
+  // Post-Hoc Pairwise Tests (Games-Howell & Holm-Bonferroni)
+  if (sections.postHocTests && input.postHoc && input.postHoc.pairs.length > 0) {
+    const ph = input.postHoc;
+    y = drawSectionHeading(
+      doc,
+      `${sectionNum}. Post-Hoc Pairwise Tests (Games-Howell & Holm-Bonferroni)`,
+      y,
+    );
+    sectionNum++;
+
+    autoTable(doc, {
+      startY: y,
+      margin: { left: 14, right: 14 },
+      head: [
+        [
+          'Pair (B vs A)',
+          'Diff Mean',
+          'GH q',
+          'GH 95% CI',
+          'GH p',
+          'Welch p',
+          'Holm p',
+          'Sig.',
+        ],
+      ],
+      body: ph.pairs.map((p) => [
+        sanitizePdfText(`${p.groupB} vs ${p.groupA}`),
+        `${p.meanDiff >= 0 ? '+' : ''}${p.meanDiff.toFixed(2)}`,
+        p.qStatistic.toFixed(2),
+        `[${p.gamesHowellCiLow.toFixed(1)}, ${p.gamesHowellCiHigh.toFixed(1)}]`,
+        formatPValue(p.gamesHowellP),
+        formatPValue(p.welchRawP),
+        formatPValue(p.holmAdjustedP),
+        p.gamesHowellSig05 && p.holmSig05
+          ? 'Both'
+          : p.gamesHowellSig05
+            ? 'GH'
+            : p.holmSig05
+              ? 'Holm'
+              : 'No',
+      ]),
+      theme: 'striped',
+      styles: { fontSize: 6.9, cellPadding: 1.9, textColor: [30, 41, 59] },
+      headStyles: {
+        fillColor: [79, 70, 229],
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+      },
+      columnStyles: {
+        0: { cellWidth: 44 },
+      },
+    });
+    y = getLastTableY(doc, y + 25) + 4;
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(7.3);
+    doc.setTextColor(71, 85, 105);
+    const wrappedPh = doc.splitTextToSize(sanitizePdfText(ph.interpretation), 182);
+    y = ensureRoom(doc, y, wrappedPh.length * 3.6 + 4);
+    doc.text(wrappedPh, 14, y);
+    y += wrappedPh.length * 3.6 + 6;
   }
 
   // Methodology & Caveat Box

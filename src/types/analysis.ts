@@ -57,6 +57,7 @@ export interface DatasetEntry {
   records: TitleRecord[];
   quality: DatasetQualityReport;
   storageBackend?: 'builtin' | 'indexeddb' | 'localstorage' | 'session';
+  availableOutcomeColumns?: Record<string, Array<number | null>>;
   rawCsvPreview?: {
     headers: string[];
     rows: string[][];
@@ -299,6 +300,8 @@ export interface TrendPeriodBucket {
   meanLength: number;
   medianLength: number;
   movingAverageMean: number | null;
+  meanOutcome: number | null;
+  medianOutcome: number | null;
   questionPct: number;
   numberPct: number;
 }

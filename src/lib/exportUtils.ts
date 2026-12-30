@@ -4,10 +4,15 @@ import {
   HistogramBin,
   KeywordIntelligenceResult,
   ReadabilityAnalysis,
+  SavedTitleCollection,
   SingleTitleAnalysis,
   TitleRecord,
   TitleScoreBreakdown,
 } from '../types/analysis';
+import {
+  OmnibusComparisonResult,
+  PostHocResult,
+} from './advancedStats';
 
 function escapeCsvField(value: string | number): string {
   const str = String(value);
@@ -543,4 +548,116 @@ export function exportSampleYouTubeCsv(): string {
   triggerFileDownload(lines.join('\n'), filename, 'text/csv;charset=utf-8;');
   return filename;
 }
+
+export function exportPostHocComparisonCsv(
+  postHoc: PostHocResult,
+  omnibus?: OmnibusComparisonResult | null,
+): string {
+  const lines: string[] = [];
+
+  if (omnibus?.anova) {
+    lines.push(
+      `# One-Way ANOVA: F=${omnibus.anova.fStatistic.toFixed(4)}, df=(${omnibus.anova.dfBetween},${omnibus.anova.dfWithin}), p=${omnibus.anova.pValue.toExponential(4)}, eta2=${omnibus.anova.etaSquared.toFixed(4)}, omega2=${omnibus.anova.omegaSquared.toFixed(4)}`,
+    );
+  }
+  if (omnibus?.kruskalWallis) {
+    lines.push(
+      `# Kruskal-Wallis: H=${omnibus.kruskalWallis.hStatistic.toFixed(4)}, df=${omnibus.kruskalWallis.df}, p=${omnibus.kruskalWallis.pValue.toExponential(4)}, epsilon2=${omnibus.kruskalWallis.epsilonSquared.toFixed(4)}`,
+    );
+  }
+
+  lines.push(
+    'group_a,group_b,mean_a,mean_b,mean_diff_b_minus_a,welch_df,games_howell_q,games_howell_ci95_low,games_howell_ci95_high,games_howell_p,games_howell_sig_05,welch_raw_p,holm_adjusted_p,holm_sig_05',
+  );
+
+  for (const p of postHoc.pairs) {
+    lines.push(
+      [
+        escapeCsvField(p.groupA),
+        escapeCsvField(p.groupB),
+        p.meanA.toFixed(4),
+        p.meanB.toFixed(4),
+        p.meanDiff.toFixed(4),
+        p.welchDf.toFixed(2),
+        p.qStatistic.toFixed(4),
+        p.gamesHowellCiLow.toFixed(4),
+        p.gamesHowellCiHigh.toFixed(4),
+        p.gamesHowellP.toExponential(4),
+        p.gamesHowellSig05 ? 'yes' : 'no',
+        p.welchRawP.toExponential(4),
+        p.holmAdjustedP.toExponential(4),
+        p.holmSig05 ? 'yes' : 'no',
+      ].join(','),
+    );
+  }
+
+  const filename = 'titleanalysis_posthoc_comparisons.csv';
+  triggerFileDownload(lines.join('\n'), filename, 'text/csv;charset=utf-8;');
+  return filename;
+}
+
+export function exportCollectionsCsv(
+  collections: SavedTitleCollection[],
+): string {
+  const lines = [
+    'collection_name,description,title,character_length,word_count,updated_at',
+  ];
+  for (const col of collections) {
+    for (const title of col.titles) {
+      const charLen = [...title].length;
+      const wordCount = title.trim() ? title.trim().split(/\s+/).length : 0;
+      lines.push(
+        [
+          escapeCsvField(col.name),
+          escapeCsvField(col.description),
+          escapeCsvField(title),
+          charLen,
+          wordCount,
+          escapeCsvField(col.updatedAt),
+        ].join(','),
+      );
+    }
+  }
+
+  const filename = 'titleanalysis_saved_collections.csv';
+  triggerFileDownload(lines.join('\n'), filename, 'text/csv;charset=utf-8;');
+  return filename;
+}
+
+export function exportCollectionsMarkdown(
+  collections: SavedTitleCollection[],
+): string {
+  const sections: string[] = [
+    '# Saved Title Collections',
+    '',
+    `_Exported from TitleAnalysis Studio on ${new Date().toLocaleString()}_`,
+    '',
+  ];
+
+  for (const col of collections) {
+    sections.push(`## ${col.name} (${col.titles.length})`);
+    if (col.description) {
+      sections.push(`> ${col.description}`);
+      sections.push('');
+    }
+    if (col.titles.length === 0) {
+      sections.push('_No titles saved in this collection yet._');
+    } else {
+      for (const title of col.titles) {
+        const charLen = [...title].length;
+        sections.push(`- ${title} _(${charLen} chars)_`);
+      }
+    }
+    sections.push('');
+  }
+
+  const filename = 'titleanalysis_saved_collections.md';
+  triggerFileDownload(
+    sections.join('\n'),
+    filename,
+    'text/markdown;charset=utf-8;',
+  );
+  return filename;
+}
+
 

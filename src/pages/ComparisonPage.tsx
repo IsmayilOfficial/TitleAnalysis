@@ -2,10 +2,18 @@ import React, { useMemo, useState } from 'react';
 import { Check, Download, FlaskConical, GitCompare, Info } from 'lucide-react';
 import { DatasetEntry, FullStats } from '../types/analysis';
 import { computeFullStats } from '../lib/titleAnalysis';
-import { exportMultiDatasetComparisonCsv } from '../lib/exportUtils';
+import {
+  exportMultiDatasetComparisonCsv,
+  exportPostHocComparisonCsv,
+} from '../lib/exportUtils';
 import { compareTwoSamples, formatPValue } from '../lib/twoSampleTests';
-import { runMultiGroupOmnibusTests } from '../lib/advancedStats';
+import {
+  runMultiGroupOmnibusTests,
+  runPostHocPairwiseTests,
+} from '../lib/advancedStats';
+import { formatOutcomeCompact } from '../lib/outcomeCorrelation';
 import { MultiDatasetOverlayChart } from '../components/charts/MultiDatasetOverlayChart';
+import { MultiDatasetBoxPlotChart } from '../components/charts/MultiDatasetBoxPlotChart';
 
 const COMPARISON_PALETTE = [
   { stroke: '#6366f1', text: 'text-indigo-600 dark:text-indigo-400', dot: 'bg-indigo-500' },
@@ -91,6 +99,44 @@ export const ComparisonPage: React.FC<ComparisonPageProps> = ({
       })),
     );
   }, [comparedEntries]);
+
+  const postHocResult = useMemo(() => {
+    if (comparedEntries.length < 3) return null;
+    return runPostHocPairwiseTests(
+      comparedEntries.map((entry) => ({
+        name: entry.dataset.name,
+        values: entry.dataset.lengths,
+      })),
+    );
+  }, [comparedEntries]);
+
+  const outcomeDatasets = useMemo(() => {
+    return comparedEntries
+      .map((entry, idx) => {
+        const values = entry.dataset.records
+          .map((r) => r.views)
+          .filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0);
+        if (values.length < 2) return null;
+        const stats = computeFullStats(values, percentiles);
+        if (!stats) return null;
+        return {
+          dataset: entry.dataset,
+          values,
+          stats,
+          outcomeLabel: entry.dataset.quality.outcomeColumn || 'views',
+          color: COMPARISON_PALETTE[idx % COMPARISON_PALETTE.length].stroke,
+          dot: COMPARISON_PALETTE[idx % COMPARISON_PALETTE.length].dot,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+  }, [comparedEntries, percentiles]);
+
+  const outcomeOmnibus = useMemo(() => {
+    if (outcomeDatasets.length < 3) return null;
+    return runMultiGroupOmnibusTests(
+      outcomeDatasets.map((od) => ({ name: od.dataset.name, values: od.values })),
+    );
+  }, [outcomeDatasets]);
 
   const summaryObservations = useMemo(() => {
     if (comparedEntries.length < 2 || !primary) return [];
@@ -192,6 +238,102 @@ export const ComparisonPage: React.FC<ComparisonPageProps> = ({
       {/* Multi-Dataset Overlay Chart */}
       {comparedEntries.length > 0 && (
         <MultiDatasetOverlayChart datasets={comparedEntries.map((e) => e.dataset)} />
+      )}
+
+      {/* Side-by-Side Multi-Dataset Box Plot (Title Lengths) */}
+      {comparedEntries.length >= 2 && (
+        <MultiDatasetBoxPlotChart
+          title="Side-by-Side Title Length Box Plot"
+          subtitle="Compare medians, middle 50% (Q1–Q3), Tukey whiskers, and means (diamond) across selected datasets."
+          valueLabel="Title length (characters)"
+          series={comparedEntries.map((entry, idx) => ({
+            id: entry.dataset.id,
+            name: entry.dataset.name,
+            values: entry.dataset.lengths,
+            color: COMPARISON_PALETTE[idx % COMPARISON_PALETTE.length].stroke,
+          }))}
+        />
+      )}
+
+      {/* Multi-Dataset Outcome Comparison (Views / Likes) */}
+      {outcomeDatasets.length >= 2 && (
+        <section className="space-y-4">
+          <div className="surface-card rounded-xl p-6 overflow-x-auto">
+            <div className="pb-4 border-b border-slate-100 dark:border-slate-800/80">
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                Outcome Comparison ({outcomeDatasets.map((d) => d.outcomeLabel).filter((v, i, a) => a.indexOf(v) === i).join(' / ')})
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Compares observed numeric outcome distributions across datasets with mapped views or likes.
+              </p>
+            </div>
+
+            <table className="w-full text-xs mt-4">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                  <th className="py-2 text-left font-medium">Dataset</th>
+                  <th className="py-2 text-left font-medium">Metric</th>
+                  <th className="py-2 text-right font-medium">Valid (n)</th>
+                  <th className="py-2 text-right font-medium">Median</th>
+                  <th className="py-2 text-right font-medium">Mean</th>
+                  <th className="py-2 text-right font-medium">IQR (Q1–Q3)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 font-mono tabular-nums">
+                {outcomeDatasets.map((od) => (
+                  <tr key={od.dataset.id}>
+                    <td className="py-2.5 font-sans font-medium text-slate-900 dark:text-slate-100">
+                      <span className="inline-flex items-center gap-2">
+                        <span className={`w-2 h-2 rounded-full ${od.dot}`} />
+                        {od.dataset.name}
+                      </span>
+                    </td>
+                    <td className="py-2.5 text-slate-500">{od.outcomeLabel}</td>
+                    <td className="py-2.5 text-right text-slate-700 dark:text-slate-300">
+                      {od.values.length.toLocaleString()}
+                    </td>
+                    <td className="py-2.5 text-right font-semibold text-emerald-700 dark:text-emerald-400">
+                      {formatOutcomeCompact(od.stats.median)}
+                    </td>
+                    <td className="py-2.5 text-right text-slate-800 dark:text-slate-200">
+                      {formatOutcomeCompact(od.stats.mean)}
+                    </td>
+                    <td className="py-2.5 text-right text-slate-500 dark:text-slate-400">
+                      {formatOutcomeCompact(od.stats.q1)} – {formatOutcomeCompact(od.stats.q3)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+
+            {outcomeOmnibus && outcomeOmnibus.anova && outcomeOmnibus.kruskalWallis && (
+              <p className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                <span className="font-semibold text-slate-800 dark:text-slate-100">
+                  Outcome Omnibus ({outcomeDatasets.length} datasets):
+                </span>{' '}
+                Kruskal-Wallis H = {outcomeOmnibus.kruskalWallis.hStatistic.toFixed(2)} (p ={' '}
+                {formatPValue(outcomeOmnibus.kruskalWallis.pValue)}, ε² ={' '}
+                {outcomeOmnibus.kruskalWallis.epsilonSquared.toFixed(3)}) · One-Way ANOVA F ={' '}
+                {outcomeOmnibus.anova.fStatistic.toFixed(2)} (p ={' '}
+                {formatPValue(outcomeOmnibus.anova.pValue)}).
+              </p>
+            )}
+          </div>
+
+          <MultiDatasetBoxPlotChart
+            title="Side-by-Side Outcome Box Plot"
+            subtitle="Skewed outcomes default to Log10 scaling; toggle Linear/Log10 to inspect raw magnitude."
+            valueLabel="Outcome value"
+            formatValue={formatOutcomeCompact}
+            allowLogToggle={true}
+            series={outcomeDatasets.map((od) => ({
+              id: od.dataset.id,
+              name: od.dataset.name,
+              values: od.values,
+              color: od.color,
+            }))}
+          />
+        </section>
       )}
 
       {/* Statistical Comparison Matrix */}
@@ -617,6 +759,115 @@ export const ComparisonPage: React.FC<ComparisonPageProps> = ({
 
           <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
             {omnibusResult.interpretation}
+          </p>
+        </section>
+      )}
+
+      {/* Post-Hoc Pairwise Tests (Games-Howell & Holm-Bonferroni) */}
+      {postHocResult && postHocResult.pairs.length > 0 && (
+        <section className="surface-card rounded-xl p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800/80">
+            <div>
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                Post-Hoc Pairwise Tests (Games-Howell &amp; Holm-Bonferroni)
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                All {postHocResult.pairCount} pairwise comparisons controlling family-wise error
+                rate (α = 0.05) without assuming equal variances or sample sizes.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const filename = exportPostHocComparisonCsv(postHocResult, omnibusResult);
+                onNotify('success', 'Exported Post-Hoc CSV', filename);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 rounded-lg hover:bg-indigo-100 dark:hover:bg-indigo-900/60 cursor-pointer self-start sm:self-auto shrink-0"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export Post-Hoc CSV
+            </button>
+          </div>
+
+          <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-lg">
+            <table className="w-full text-xs">
+              <thead className="bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                <tr>
+                  <th className="py-2.5 px-3 text-left font-medium">Pair (B vs A)</th>
+                  <th className="py-2.5 px-3 text-right font-medium">Δ Mean</th>
+                  <th className="py-2.5 px-3 text-right font-medium">GH q</th>
+                  <th className="py-2.5 px-3 text-right font-medium">GH 95% CI</th>
+                  <th className="py-2.5 px-3 text-right font-medium">GH p</th>
+                  <th className="py-2.5 px-3 text-right font-medium">Welch Raw p</th>
+                  <th className="py-2.5 px-3 text-right font-medium">Holm Adj p</th>
+                  <th className="py-2.5 px-3 text-right font-medium">Sig.</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 font-mono tabular-nums">
+                {postHocResult.pairs.map((pair) => {
+                  const sigLabel =
+                    pair.gamesHowellSig05 && pair.holmSig05
+                      ? 'Both'
+                      : pair.gamesHowellSig05
+                        ? 'GH'
+                        : pair.holmSig05
+                          ? 'Holm'
+                          : 'No';
+                  return (
+                    <tr key={`${pair.groupA}__${pair.groupB}`}>
+                      <td className="py-2.5 px-3 font-sans font-medium text-slate-900 dark:text-slate-100">
+                        {pair.groupB} <span className="text-slate-400 font-normal">vs</span>{' '}
+                        {pair.groupA}
+                      </td>
+                      <td className="py-2.5 px-3 text-right text-slate-800 dark:text-slate-200">
+                        {pair.meanDiff >= 0 ? '+' : ''}
+                        {pair.meanDiff.toFixed(2)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right text-slate-700 dark:text-slate-300">
+                        {pair.qStatistic.toFixed(2)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right text-slate-500 dark:text-slate-400">
+                        [{pair.gamesHowellCiLow.toFixed(1)}, {pair.gamesHowellCiHigh.toFixed(1)}]
+                      </td>
+                      <td
+                        className={`py-2.5 px-3 text-right ${
+                          pair.gamesHowellSig05
+                            ? 'font-semibold text-indigo-600 dark:text-indigo-400'
+                            : 'text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        {formatPValue(pair.gamesHowellP)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right text-slate-500 dark:text-slate-400">
+                        {formatPValue(pair.welchRawP)}
+                      </td>
+                      <td
+                        className={`py-2.5 px-3 text-right ${
+                          pair.holmSig05
+                            ? 'font-semibold text-emerald-600 dark:text-emerald-400'
+                            : 'text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        {formatPValue(pair.holmAdjustedP)}
+                      </td>
+                      <td
+                        className={`py-2.5 px-3 text-right font-sans font-semibold ${
+                          sigLabel !== 'No'
+                            ? 'text-indigo-600 dark:text-indigo-400'
+                            : 'text-slate-400'
+                        }`}
+                      >
+                        {sigLabel}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+            {postHocResult.interpretation}
           </p>
         </section>
       )}

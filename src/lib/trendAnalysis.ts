@@ -57,12 +57,25 @@ export function analyzeTrends(records: TitleRecord[]): TrendAnalysisResult {
     const qCount = items.filter((i) => i.title.includes('?')).length;
     const nCount = items.filter((i) => /\d/.test(i.title)).length;
 
+    const outcomes = items
+      .map((i) => i.views)
+      .filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0)
+      .sort((a, b) => a - b);
+    const meanOutcome =
+      outcomes.length > 0
+        ? outcomes.reduce((acc, v) => acc + v, 0) / outcomes.length
+        : null;
+    const medianOutcome =
+      outcomes.length > 0 ? computeQuantileFromSorted(outcomes, 0.5) : null;
+
     return {
       periodKey: key,
       label: key,
       count: items.length,
       meanLength,
       medianLength,
+      meanOutcome,
+      medianOutcome,
       questionPct: (qCount / items.length) * 100,
       numberPct: (nCount / items.length) * 100,
     };
@@ -156,3 +169,124 @@ export function analyzeTrends(records: TitleRecord[]): TrendAnalysisResult {
     patternShifts,
   };
 }
+
+export interface PublishingHeatmapCell {
+  day: number; // 0 = Mon ... 6 = Sun
+  hour: number; // 0..23
+  count: number;
+  medianLength: number | null;
+  medianOutcome: number | null;
+}
+
+export interface PublishingDayTotal {
+  day: number; // 0 = Mon ... 6 = Sun
+  label: string;
+  count: number;
+  medianLength: number | null;
+  medianOutcome: number | null;
+}
+
+export interface PublishingHeatmapResult {
+  hasDates: boolean;
+  hasTimeOfDay: boolean;
+  totalDated: number;
+  hasOutcomes: boolean;
+  matrix7x24: PublishingHeatmapCell[][];
+  dayTotals7: PublishingDayTotal[];
+  maxCount: number;
+  maxDayCount: number;
+}
+
+const WEEKDAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+/**
+ * Analyzes UTC day-of-week and hour-of-day publishing cadence.
+ * Detects date-only datasets (all timestamps at 00:00:00) so the UI can show
+ * an honest 7-bar Day-of-Week chart rather than fabricating midnight uploads.
+ */
+export function analyzePublishingHeatmap(
+  records: TitleRecord[],
+): PublishingHeatmapResult {
+  const dated = records
+    .filter((r) => Boolean(r.publishedAt))
+    .map((r) => ({ record: r, ts: Date.parse(r.publishedAt as string) }))
+    .filter((item) => Number.isFinite(item.ts));
+
+  const cellBuckets: Array<Array<{ lengths: number[]; outcomes: number[] }>> =
+    Array.from({ length: 7 }, () =>
+      Array.from({ length: 24 }, () => ({ lengths: [], outcomes: [] })),
+    );
+  const dayBuckets: Array<{ lengths: number[]; outcomes: number[] }> =
+    Array.from({ length: 7 }, () => ({ lengths: [], outcomes: [] }));
+
+  let nonMidnightCount = 0;
+  let hasOutcomes = false;
+
+  for (const { record, ts } of dated) {
+    const d = new Date(ts);
+    const utcDay = d.getUTCDay(); // 0=Sun..6=Sat
+    const dayIdx = (utcDay + 6) % 7; // 0=Mon..6=Sun
+    const hour = d.getUTCHours();
+    const minute = d.getUTCMinutes();
+    const sec = d.getUTCSeconds();
+
+    if (hour !== 0 || minute !== 0 || sec !== 0) {
+      nonMidnightCount++;
+    }
+
+    cellBuckets[dayIdx][hour].lengths.push(record.length);
+    dayBuckets[dayIdx].lengths.push(record.length);
+
+    if (typeof record.views === 'number' && Number.isFinite(record.views) && record.views >= 0) {
+      hasOutcomes = true;
+      cellBuckets[dayIdx][hour].outcomes.push(record.views);
+      dayBuckets[dayIdx].outcomes.push(record.views);
+    }
+  }
+
+  const calcMedian = (vals: number[]): number | null => {
+    if (vals.length === 0) return null;
+    const sorted = [...vals].sort((a, b) => a - b);
+    return computeQuantileFromSorted(sorted, 0.5);
+  };
+
+  let maxCount = 0;
+  const matrix7x24: PublishingHeatmapCell[][] = cellBuckets.map((row, day) =>
+    row.map((bucket, hour) => {
+      const count = bucket.lengths.length;
+      if (count > maxCount) maxCount = count;
+      return {
+        day,
+        hour,
+        count,
+        medianLength: calcMedian(bucket.lengths),
+        medianOutcome: calcMedian(bucket.outcomes),
+      };
+    }),
+  );
+
+  let maxDayCount = 0;
+  const dayTotals7: PublishingDayTotal[] = dayBuckets.map((bucket, day) => {
+    const count = bucket.lengths.length;
+    if (count > maxDayCount) maxDayCount = count;
+    return {
+      day,
+      label: WEEKDAY_LABELS[day],
+      count,
+      medianLength: calcMedian(bucket.lengths),
+      medianOutcome: calcMedian(bucket.outcomes),
+    };
+  });
+
+  return {
+    hasDates: dated.length >= 2,
+    hasTimeOfDay: nonMidnightCount > 0,
+    totalDated: dated.length,
+    hasOutcomes,
+    matrix7x24,
+    dayTotals7,
+    maxCount,
+    maxDayCount,
+  };
+}
+

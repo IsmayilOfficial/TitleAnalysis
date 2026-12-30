@@ -19,6 +19,7 @@ export interface ExtractedColumnData {
   records: TitleRecord[];
   lengths: number[];
   quality: DatasetQualityReport;
+  availableOutcomeColumns?: Record<string, Array<number | null>>;
 }
 
 export type DeduplicationStrategy = 'first' | 'highest-outcome' | 'latest-date';
@@ -256,6 +257,7 @@ export function extractTitlesFromParsedCsv(
 ): ExtractedColumnData {
   const records: TitleRecord[] = [];
   const lengths: number[] = [];
+  const keptOrigRowIndices: number[] = [];
   const seen = new Set<string>();
   let invalidRows = 0;
   let duplicateCount = 0;
@@ -316,54 +318,113 @@ export function extractTitlesFromParsedCsv(
       ...(views !== undefined ? { views } : {}),
     });
     lengths.push(len);
+    keptOrigRowIndices.push(i);
   }
+
+  const buildAvailableOutcomeColumns = (
+    finalOrigIndices: number[],
+  ): Record<string, Array<number | null>> | undefined => {
+    const result: Record<string, Array<number | null>> = {};
+    let addedCount = 0;
+
+    for (let colIdx = 0; colIdx < parsed.headers.length; colIdx++) {
+      if (addedCount >= 8) break;
+      if (colIdx === columnIndex || colIdx === dateColIdx) continue;
+      const headerName = parsed.headers[colIdx];
+      if (!headerName) continue;
+
+      const isMappedOutcome = outcomeColIdx !== null && outcomeColIdx !== undefined && colIdx === outcomeColIdx;
+      const lowerHeader = headerName.toLowerCase();
+      // Skip obvious ID columns unless explicitly mapped as outcome
+      if (!isMappedOutcome && (lowerHeader === 'id' || lowerHeader === 'video_id' || lowerHeader.endsWith('_id'))) {
+        continue;
+      }
+
+      const values: Array<number | null> = new Array(finalOrigIndices.length);
+      let validNumCount = 0;
+      let nonEmptyCount = 0;
+
+      for (let k = 0; k < finalOrigIndices.length; k++) {
+        const rawVal = (parsed.rows[finalOrigIndices[k]]?.[colIdx] ?? '').replace(/,/g, '').trim();
+        if (rawVal.length === 0) {
+          values[k] = null;
+          continue;
+        }
+        nonEmptyCount++;
+        const num = Number(rawVal);
+        if (Number.isFinite(num) && num >= 0) {
+          values[k] = num;
+          validNumCount++;
+        } else {
+          values[k] = null;
+        }
+      }
+
+      const qualifies = isMappedOutcome
+        ? validNumCount >= 1
+        : validNumCount >= 2 && nonEmptyCount > 0 && validNumCount / nonEmptyCount >= 0.5;
+
+      if (qualifies) {
+        result[headerName] = values;
+        addedCount++;
+      }
+    }
+
+    return addedCount > 0 ? result : undefined;
+  };
 
   const deduplicateByTitle = Boolean(options?.deduplicateByTitle);
   const strategy: DeduplicationStrategy = options?.deduplicationStrategy ?? 'first';
 
   if (deduplicateByTitle) {
-    const dedupMap = new Map<string, TitleRecord>();
-    for (const rec of records) {
+    const dedupMap = new Map<string, { rec: TitleRecord; origIdx: number }>();
+    for (let idx = 0; idx < records.length; idx++) {
+      const rec = records[idx];
+      const origIdx = keptOrigRowIndices[idx];
       const existing = dedupMap.get(rec.title);
       if (!existing) {
-        dedupMap.set(rec.title, rec);
+        dedupMap.set(rec.title, { rec, origIdx });
         continue;
       }
       if (strategy === 'highest-outcome') {
         const curViews = rec.views ?? -1;
-        const prevViews = existing.views ?? -1;
+        const prevViews = existing.rec.views ?? -1;
         if (curViews > prevViews) {
-          dedupMap.set(rec.title, rec);
+          dedupMap.set(rec.title, { rec, origIdx });
         }
       } else if (strategy === 'latest-date') {
         const curTs = rec.publishedAt ? Date.parse(rec.publishedAt) : -Infinity;
-        const prevTs = existing.publishedAt ? Date.parse(existing.publishedAt) : -Infinity;
+        const prevTs = existing.rec.publishedAt ? Date.parse(existing.rec.publishedAt) : -Infinity;
         if (curTs > prevTs) {
-          dedupMap.set(rec.title, rec);
+          dedupMap.set(rec.title, { rec, origIdx });
         }
       }
     }
 
     const dedupedRecords: TitleRecord[] = [];
     const dedupedLengths: number[] = [];
+    const dedupedOrigIndices: number[] = [];
     let dedupDatedCount = 0;
     let dedupOutcomeCount = 0;
     for (const item of dedupMap.values()) {
       const reindexed: TitleRecord = {
-        ...item,
+        ...item.rec,
         id: dedupedRecords.length,
       };
       if (reindexed.publishedAt) dedupDatedCount++;
       if (reindexed.views !== undefined) dedupOutcomeCount++;
       dedupedRecords.push(reindexed);
       dedupedLengths.push(reindexed.length);
+      dedupedOrigIndices.push(item.origIdx);
     }
 
     const deduplicatedRows = records.length - dedupedRecords.length;
+    const availableOutcomeColumns = buildAvailableOutcomeColumns(dedupedOrigIndices);
 
     return {
       records: dedupedRecords,
       lengths: dedupedLengths,
+      availableOutcomeColumns,
       quality: {
         totalRowsDetected: parsed.totalRowsDetected,
         validCount: dedupedRecords.length,
@@ -392,9 +453,12 @@ export function extractTitlesFromParsedCsv(
     };
   }
 
+  const availableOutcomeColumns = buildAvailableOutcomeColumns(keptOrigRowIndices);
+
   return {
     records,
     lengths,
+    availableOutcomeColumns,
     quality: {
       totalRowsDetected: parsed.totalRowsDetected,
       validCount: records.length,

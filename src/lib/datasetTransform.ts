@@ -355,3 +355,40 @@ export function mergeTwoDatasets(
     },
   };
 }
+
+/**
+ * Remaps a dataset's active outcome metric (`record.views` & `quality.outcomeColumn`)
+ * to another pre-extracted numeric column without requiring CSV re-upload.
+ */
+export function switchDatasetOutcomeColumn(
+  dataset: DatasetEntry,
+  columnName: string,
+): DatasetEntry {
+  const columnValues = dataset.availableOutcomeColumns?.[columnName];
+  if (!columnValues || columnValues.length !== dataset.records.length) {
+    return dataset;
+  }
+
+  const nextRecords: TitleRecord[] = dataset.records.map((rec, idx) => {
+    const val = columnValues[idx];
+    if (val === null || val === undefined || !Number.isFinite(val)) {
+      const rest = { ...rec };
+      delete rest.views;
+      return rest;
+    }
+    return { ...rec, views: val };
+  });
+
+  const nextQuality = recomputeDatasetQuality(nextRecords, {
+    ...dataset.quality,
+    outcomeColumn: columnName,
+  });
+
+  return {
+    ...dataset,
+    updatedAt: new Date().toISOString(),
+    records: nextRecords,
+    quality: nextQuality,
+  };
+}
+

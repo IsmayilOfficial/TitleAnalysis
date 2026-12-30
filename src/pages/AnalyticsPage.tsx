@@ -1,8 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, Calendar, Download, PenTool, Search, TrendingUp } from 'lucide-react';
+import {
+  Activity,
+  AlertTriangle,
+  Calendar,
+  Download,
+  PenTool,
+  Search,
+  TrendingUp,
+} from 'lucide-react';
 import { DatasetEntry, FullStats, PageId } from '../types/analysis';
 import { computeFullStats } from '../lib/titleAnalysis';
-import { analyzeTrends } from '../lib/trendAnalysis';
+import { switchDatasetOutcomeColumn } from '../lib/datasetTransform';
+import { analyzePublishingHeatmap, analyzeTrends } from '../lib/trendAnalysis';
 import { analyzeOutcomeCorrelation, formatOutcomeCompact } from '../lib/outcomeCorrelation';
 import { analyzeKeywordIntelligence } from '../lib/keywordIntelligence';
 import {
@@ -22,13 +31,16 @@ import { EcdfChart } from '../components/charts/EcdfChart';
 import { QqPlotChart } from '../components/charts/QqPlotChart';
 import { ComparisonOverlayChart } from '../components/charts/ComparisonOverlayChart';
 import { TrendTimeSeriesChart } from '../components/charts/TrendTimeSeriesChart';
+import { PublishingHeatmapChart } from '../components/charts/PublishingHeatmapChart';
 import { OutcomeScatterChart } from '../components/charts/OutcomeScatterChart';
+import { ResidualPlotChart } from '../components/charts/ResidualPlotChart';
 import { DescribeTable } from '../components/DescribeTable';
 
 interface AnalyticsPageProps {
   dataset: DatasetEntry;
   datasets: DatasetEntry[];
   onSelectDataset: (id: string) => void;
+  onUpdateDataset?: (entry: DatasetEntry) => void;
   percentiles: number[];
   onPercentilesChange: (next: number[]) => void;
   binCount: number;
@@ -46,6 +58,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
   dataset,
   datasets,
   onSelectDataset,
+  onUpdateDataset,
   percentiles,
   onPercentilesChange,
   binCount,
@@ -128,6 +141,14 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
   }, [filteredStats, dataset.records, minFilter, maxFilter, outlierSideFilter, outlierSearch]);
 
   const trendAnalysis = useMemo(() => analyzeTrends(dataset.records), [dataset.records]);
+  const heatmapResult = useMemo(
+    () => analyzePublishingHeatmap(dataset.records),
+    [dataset.records],
+  );
+  const availableOutcomeKeys = useMemo(
+    () => Object.keys(dataset.availableOutcomeColumns ?? {}),
+    [dataset.availableOutcomeColumns],
+  );
 
   const outcomeCorrelation = useMemo(
     () =>
@@ -720,6 +741,12 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
               <TrendTimeSeriesChart
                 buckets={trendAnalysis.buckets}
                 granularity={trendAnalysis.granularity}
+                outcomeLabel={dataset.quality.outcomeColumn || 'views'}
+              />
+
+              <PublishingHeatmapChart
+                result={heatmapResult}
+                outcomeLabel={dataset.quality.outcomeColumn || 'views'}
               />
 
               {trendAnalysis.patternShifts.length > 0 && (
@@ -753,6 +780,28 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                 </p>
               </div>
             </div>
+
+            {onUpdateDataset && !dataset.isBuiltIn && availableOutcomeKeys.length >= 2 && (
+              <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400 shrink-0">
+                <span>Outcome metric:</span>
+                <select
+                  value={dataset.quality.outcomeColumn ?? availableOutcomeKeys[0]}
+                  onChange={(e) => {
+                    const col = e.target.value;
+                    onUpdateDataset(switchDatasetOutcomeColumn(dataset, col));
+                    onNotify('success', `Switched outcome metric to "${col}"`);
+                  }}
+                  aria-label="Switch active outcome metric column"
+                  className="px-2.5 py-1.5 text-xs font-mono bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 cursor-pointer"
+                >
+                  {availableOutcomeKeys.map((key) => (
+                    <option key={key} value={key}>
+                      {key}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
           </div>
 
           {!outcomeCorrelation.hasOutcomes ? (
@@ -1051,6 +1100,32 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                 </span>
               )}
             </p>
+
+            {regression.vifWarnings.length > 0 && (
+              <div
+                className={`p-3.5 rounded-lg border text-xs flex items-start gap-2.5 ${
+                  regression.vifWarnings.some((w) => w.level === 'high')
+                    ? 'bg-rose-50/70 dark:bg-rose-950/30 border-rose-200 dark:border-rose-900 text-rose-800 dark:text-rose-200'
+                    : 'bg-amber-50/70 dark:bg-amber-950/30 border-amber-200 dark:border-amber-900 text-amber-800 dark:text-amber-200'
+                }`}
+              >
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <p className="font-semibold">
+                    Multicollinearity Warning (VIF ≥ 5)
+                  </p>
+                  <p className="text-[11px] leading-relaxed">
+                    Correlated predictors inflate standard errors and can make individual coefficients unstable:{' '}
+                    {regression.vifWarnings
+                      .map((w) => `${w.label} (VIF ${w.vif.toFixed(1)}, ${w.level})`)
+                      .join(', ')}
+                    .
+                  </p>
+                </div>
+              </div>
+            )}
+
+            <ResidualPlotChart result={regression} />
           </div>
         )}
       </section>

@@ -9,6 +9,7 @@ import {
   RotateCcw,
   Search,
   SlidersHorizontal,
+  TrendingDown,
   TrendingUp,
   X,
 } from 'lucide-react';
@@ -16,7 +17,9 @@ import { DatasetEntry, PageId } from '../types/analysis';
 import {
   DEFAULT_STOP_WORDS,
   analyzeKeywordIntelligence,
+  analyzeKeywordTrends,
   compareKeywordSets,
+  doesTitleMatchPattern,
 } from '../lib/keywordIntelligence';
 import { formatOutcomeCompact } from '../lib/outcomeCorrelation';
 import { formatPValue } from '../lib/twoSampleTests';
@@ -58,6 +61,7 @@ export const KeywordsPage: React.FC<KeywordsPageProps> = ({
   const [keywordSort, setKeywordSort] = useState<'frequency' | 'avgOutcome' | 'medianOutcome'>('frequency');
   const [compareDatasetId, setCompareDatasetId] = useState<string>('');
   const [selectedKeyword, setSelectedKeyword] = useState<string | null>(null);
+  const [selectedPatternId, setSelectedPatternId] = useState<string | null>(null);
   const [stopWordInput, setStopWordInput] = useState('');
   const [showStopWordManager, setShowStopWordManager] = useState(false);
 
@@ -147,13 +151,45 @@ export const KeywordsPage: React.FC<KeywordsPageProps> = ({
     return compareKeywordSets(intel, compareIntel);
   }, [intel, compareIntel]);
 
-  const matchingTitles = useMemo(() => {
-    if (!selectedKeyword) return [];
+  const keywordTrends = useMemo(
+    () =>
+      analyzeKeywordTrends(
+        dataset.records,
+        customStopWords,
+        disabledDefaultStopWords,
+        {
+          minWordLength: minWordLen,
+          maxWordLength: maxWordLen,
+        },
+      ),
+    [dataset.records, customStopWords, disabledDefaultStopWords, minWordLen, maxWordLen],
+  );
+
+  const selectedPatternMeta = useMemo(
+    () => (selectedPatternId ? intel.patterns.find((p) => p.id === selectedPatternId) ?? null : null),
+    [intel.patterns, selectedPatternId],
+  );
+
+  const matchingTitlesResult = useMemo(() => {
+    if (selectedPatternId) {
+      const all = dataset.records.filter((r) => doesTitleMatchPattern(selectedPatternId, r.title));
+      return { total: all.length, shown: all.slice(0, 25) };
+    }
+    if (!selectedKeyword) return { total: 0, shown: [] };
     const q = selectedKeyword.toLowerCase();
-    return dataset.records
-      .filter((r) => r.title.toLowerCase().includes(q))
-      .slice(0, 20);
-  }, [dataset.records, selectedKeyword]);
+    const all = dataset.records.filter((r) => r.title.toLowerCase().includes(q));
+    return { total: all.length, shown: all.slice(0, 25) };
+  }, [dataset.records, selectedKeyword, selectedPatternId]);
+
+  const selectKeywordDrill = (term: string | null) => {
+    setSelectedPatternId(null);
+    setSelectedKeyword(term);
+  };
+
+  const selectPatternDrill = (patternId: string | null) => {
+    setSelectedKeyword(null);
+    setSelectedPatternId((prev) => (prev === patternId ? null : patternId));
+  };
 
   const handleAddStopWordSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -632,50 +668,70 @@ export const KeywordsPage: React.FC<KeywordsPageProps> = ({
         <div className="xl:col-span-5 space-y-6">
           {/* Common Title Patterns */}
           <section className="surface-card rounded-xl p-6">
-            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100 pb-3 border-b border-slate-100 dark:border-slate-800/80">
-              Common Title Patterns
-            </h2>
-            <div className="mt-4 space-y-3">
-              {intel.patterns.map((p) => (
-                <div key={p.id} className="text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium text-slate-800 dark:text-slate-200">
-                      {p.label}
-                    </span>
-                    <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
-                      {p.count.toLocaleString()} ({p.pct.toFixed(1)}%)
-                    </span>
-                  </div>
-                  <div className="mt-1 h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                    <div
-                      className="h-full rounded-full bg-indigo-500"
-                      style={{ width: `${Math.min(100, Math.max(2, p.pct))}%` }}
-                    />
-                  </div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                    {p.description}
-                    {p.count > 0 ? ` · Mean ${p.meanLength.toFixed(1)} chars` : ''}
-                  </p>
-                  {hasOutcomeData && p.withMedianOutcome !== null && p.withoutMedianOutcome !== null && (
-                    <p className="text-[11px] font-mono tabular-nums mt-0.5 text-slate-600 dark:text-slate-300">
-                      With med {formatOutcomeCompact(p.withMedianOutcome)} vs. without{' '}
-                      {formatOutcomeCompact(p.withoutMedianOutcome)}
-                      {p.medianDiffPct !== null && (
-                        <span
-                          className={
-                            p.medianDiffPct >= 0
-                              ? 'text-emerald-600 dark:text-emerald-400 font-semibold ml-1.5'
-                              : 'text-rose-600 dark:text-rose-400 font-semibold ml-1.5'
-                          }
-                        >
-                          ({p.medianDiffPct >= 0 ? '+' : ''}
-                          {p.medianDiffPct.toFixed(1)}%)
-                        </span>
-                      )}
+            <div className="pb-3 border-b border-slate-100 dark:border-slate-800/80">
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                Common Title Patterns
+              </h2>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                Click any pattern to inspect matching dataset titles.
+              </p>
+            </div>
+            <div className="mt-4 space-y-2.5">
+              {intel.patterns.map((p) => {
+                const isActive = selectedPatternId === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    disabled={p.count === 0}
+                    onClick={() => selectPatternDrill(p.id)}
+                    className={`w-full text-left p-2.5 rounded-lg transition-colors text-xs ${
+                      p.count === 0
+                        ? 'opacity-60 cursor-default'
+                        : isActive
+                          ? 'bg-indigo-50/80 dark:bg-indigo-950/45 ring-1 ring-indigo-500/40 cursor-pointer'
+                          : 'hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-slate-800 dark:text-slate-200">
+                        {p.label}
+                      </span>
+                      <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                        {p.count.toLocaleString()} ({p.pct.toFixed(1)}%)
+                      </span>
+                    </div>
+                    <div className="mt-1 h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-indigo-500"
+                        style={{ width: `${Math.min(100, Math.max(2, p.pct))}%` }}
+                      />
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                      {p.description}
+                      {p.count > 0 ? ` · Mean ${p.meanLength.toFixed(1)} chars` : ''}
                     </p>
-                  )}
-                </div>
-              ))}
+                    {hasOutcomeData && p.withMedianOutcome !== null && p.withoutMedianOutcome !== null && (
+                      <p className="text-[11px] font-mono tabular-nums mt-0.5 text-slate-600 dark:text-slate-300">
+                        With med {formatOutcomeCompact(p.withMedianOutcome)} vs. without{' '}
+                        {formatOutcomeCompact(p.withoutMedianOutcome)}
+                        {p.medianDiffPct !== null && (
+                          <span
+                            className={
+                              p.medianDiffPct >= 0
+                                ? 'text-emerald-600 dark:text-emerald-400 font-semibold ml-1.5'
+                                : 'text-rose-600 dark:text-rose-400 font-semibold ml-1.5'
+                            }
+                          >
+                            ({p.medianDiffPct >= 0 ? '+' : ''}
+                            {p.medianDiffPct.toFixed(1)}%)
+                          </span>
+                        )}
+                      </p>
+                    )}
+                  </button>
+                );
+              })}
             </div>
           </section>
 
@@ -950,25 +1006,122 @@ export const KeywordsPage: React.FC<KeywordsPageProps> = ({
         </section>
       )}
 
-      {/* Matching Titles Preview for Clicked Keyword */}
-      {selectedKeyword && (
+      {/* Rising & Fading Keywords Over Time */}
+      {keywordTrends.hasDates && (
+        <section className="surface-card rounded-xl p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-slate-100 dark:border-slate-800/80">
+            <div>
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100 inline-flex items-center gap-2">
+                <TrendingUp className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                Rising &amp; Fading Keywords Over Time
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Compares earlier half ({keywordTrends.earlierLabel}, n={keywordTrends.earlierCount.toLocaleString()}) vs. recent half ({keywordTrends.recentLabel}, n={keywordTrends.recentCount.toLocaleString()}) title-share % (threshold ±2.0 pp). Click any term to inspect matching titles.
+              </p>
+            </div>
+          </div>
+
+          {keywordTrends.rising.length === 0 && keywordTrends.fading.length === 0 ? (
+            <p className="text-xs text-slate-500 dark:text-slate-400 py-2">
+              No recurring keywords shifted by at least ±2.0 percentage points between the earlier and recent halves of this dataset.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 text-xs">
+              <div className="space-y-2.5">
+                <h3 className="font-semibold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1.5">
+                  <TrendingUp className="w-3.5 h-3.5" />
+                  Rising Terms ({keywordTrends.rising.length})
+                </h3>
+                {keywordTrends.rising.length === 0 ? (
+                  <p className="text-slate-500 dark:text-slate-400">No terms rose by ≥ 2.0 pp.</p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {keywordTrends.rising.map((item) => (
+                      <button
+                        key={item.term}
+                        type="button"
+                        onClick={() => selectKeywordDrill(item.term)}
+                        className="w-full text-left px-3 py-2 rounded-lg bg-emerald-50/50 dark:bg-emerald-950/25 border border-emerald-200/60 dark:border-emerald-900/50 hover:border-emerald-400 transition-colors cursor-pointer flex items-center justify-between gap-3"
+                      >
+                        <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                          {item.term}
+                        </span>
+                        <span className="font-mono tabular-nums text-[11px] flex items-center gap-2 shrink-0">
+                          <span className="text-slate-500 dark:text-slate-400">
+                            {item.earlierPct.toFixed(1)}% → {item.recentPct.toFixed(1)}%
+                          </span>
+                          <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                            +{item.deltaPp.toFixed(1)} pp
+                          </span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-2.5">
+                <h3 className="font-semibold text-rose-700 dark:text-rose-400 inline-flex items-center gap-1.5">
+                  <TrendingDown className="w-3.5 h-3.5" />
+                  Fading Terms ({keywordTrends.fading.length})
+                </h3>
+                {keywordTrends.fading.length === 0 ? (
+                  <p className="text-slate-500 dark:text-slate-400">No terms fell by ≥ 2.0 pp.</p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {keywordTrends.fading.map((item) => (
+                      <button
+                        key={item.term}
+                        type="button"
+                        onClick={() => selectKeywordDrill(item.term)}
+                        className="w-full text-left px-3 py-2 rounded-lg bg-rose-50/50 dark:bg-rose-950/25 border border-rose-200/60 dark:border-rose-900/50 hover:border-rose-400 transition-colors cursor-pointer flex items-center justify-between gap-3"
+                      >
+                        <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                          {item.term}
+                        </span>
+                        <span className="font-mono tabular-nums text-[11px] flex items-center gap-2 shrink-0">
+                          <span className="text-slate-500 dark:text-slate-400">
+                            {item.earlierPct.toFixed(1)}% → {item.recentPct.toFixed(1)}%
+                          </span>
+                          <span className="font-semibold text-rose-700 dark:text-rose-400">
+                            {item.deltaPp.toFixed(1)} pp
+                          </span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Matching Titles Preview for Clicked Keyword or Structural Pattern */}
+      {(selectedKeyword || selectedPatternMeta) && (
         <section className="surface-card rounded-xl p-6">
           <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800/80">
             <div>
               <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                Titles Matching “{selectedKeyword}” ({matchingTitles.length} shown)
+                {selectedPatternMeta
+                  ? `Titles Matching Pattern “${selectedPatternMeta.label}”`
+                  : `Titles Matching “${selectedKeyword}”`}{' '}
+                ({matchingTitlesResult.shown.length} of {matchingTitlesResult.total.toLocaleString()})
               </h2>
             </div>
             <button
               type="button"
-              onClick={() => setSelectedKeyword(null)}
+              onClick={() => {
+                setSelectedKeyword(null);
+                setSelectedPatternId(null);
+              }}
               className="text-xs text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer"
             >
               Close
             </button>
           </div>
           <div className="mt-3 divide-y divide-slate-100 dark:divide-slate-800/70">
-            {matchingTitles.map((rec) => (
+            {matchingTitlesResult.shown.map((rec) => (
               <div
                 key={rec.id}
                 className="py-2.5 flex items-center justify-between gap-4 text-xs"

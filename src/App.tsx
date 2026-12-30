@@ -375,6 +375,7 @@ export function App() {
         lengths: extracted.lengths,
         records: extracted.records,
         quality: extracted.quality,
+        availableOutcomeColumns: extracted.availableOutcomeColumns,
         rawCsvPreview: {
           headers: parsed.headers,
           rows: parsed.rows.slice(0, 10),
@@ -730,6 +731,7 @@ export function App() {
               dataset={activeDataset}
               datasets={datasets}
               onSelectDataset={setActiveDatasetId}
+              onUpdateDataset={handleUpdateDataset}
               percentiles={percentiles}
               onPercentilesChange={setPercentiles}
               binCount={binCount}

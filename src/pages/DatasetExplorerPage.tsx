@@ -32,6 +32,7 @@ import {
   cleanAndSliceDataset,
   mergeTwoDatasets,
   recomputeDatasetQuality,
+  switchDatasetOutcomeColumn,
 } from '../lib/datasetTransform';
 import {
   exportDatasetRecordsCsv,
@@ -210,6 +211,7 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
       lengths: stagedExtraction.lengths,
       records: stagedExtraction.records,
       quality: stagedExtraction.quality,
+      availableOutcomeColumns: stagedExtraction.availableOutcomeColumns,
       rawCsvPreview: {
         headers: stagedCsv.parsed.headers,
         rows: stagedCsv.parsed.rows.slice(0, 10),
@@ -404,12 +406,21 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
   };
 
   const handleDeleteRow = (rowId: number) => {
+    const deleteIdx = activeDataset.records.findIndex((r) => r.id === rowId);
     const nextRecords = activeDataset.records.filter((r) => r.id !== rowId);
+    let nextAvailableOutcomeColumns = activeDataset.availableOutcomeColumns;
+    if (deleteIdx >= 0 && activeDataset.availableOutcomeColumns) {
+      nextAvailableOutcomeColumns = {};
+      for (const [col, vals] of Object.entries(activeDataset.availableOutcomeColumns)) {
+        nextAvailableOutcomeColumns[col] = vals.filter((_, idx) => idx !== deleteIdx);
+      }
+    }
     const updated: DatasetEntry = {
       ...activeDataset,
       records: nextRecords,
       lengths: nextRecords.map((r) => r.length),
       quality: recomputeDatasetQuality(nextRecords, activeDataset.quality),
+      availableOutcomeColumns: nextAvailableOutcomeColumns,
     };
     onUpdateDataset(updated);
     if (editingRowId === rowId) {
@@ -1224,6 +1235,31 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
               {stats ? ` · Mean: ${stats.mean.toFixed(1)} chars` : ''}
             </p>
           </div>
+          {!activeDataset.isBuiltIn &&
+            Object.keys(activeDataset.availableOutcomeColumns ?? {}).length >= 2 && (
+              <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400 shrink-0">
+                <span>Outcome metric:</span>
+                <select
+                  value={
+                    activeDataset.quality.outcomeColumn ??
+                    Object.keys(activeDataset.availableOutcomeColumns ?? {})[0]
+                  }
+                  onChange={(e) => {
+                    const col = e.target.value;
+                    onUpdateDataset(switchDatasetOutcomeColumn(activeDataset, col));
+                    onNotify('success', `Switched outcome metric to "${col}"`);
+                  }}
+                  aria-label="Switch active dataset outcome metric column"
+                  className="px-2.5 py-1.5 text-xs font-mono bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 cursor-pointer"
+                >
+                  {Object.keys(activeDataset.availableOutcomeColumns ?? {}).map((key) => (
+                    <option key={key} value={key}>
+                      {key}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
         </div>
 
         {activeDataset.records.length === 0 ? (

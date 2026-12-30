@@ -1,10 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowUpDown,
   BookmarkPlus,
   Check,
   Copy,
   Download,
+  FileText,
   FolderPlus,
   Gauge,
   History,
@@ -26,7 +28,12 @@ import {
 import { analyzeSingleTitle } from '../lib/titleAnalysis';
 import { analyzeKeywordIntelligence } from '../lib/keywordIntelligence';
 import { analyzeReadability, scoreTitleWithConfig } from '../lib/titleScoring';
-import { exportScoredVariationsCsv } from '../lib/exportUtils';
+import { findSimilarChannelTitles } from '../lib/titleSimilarity';
+import {
+  exportCollectionsCsv,
+  exportCollectionsMarkdown,
+  exportScoredVariationsCsv,
+} from '../lib/exportUtils';
 import { DEFAULT_SCORING_WEIGHTS } from '../lib/storage';
 import { HistogramChart } from '../components/charts/HistogramChart';
 import { YouTubePreviewCard } from '../components/studio/YouTubePreviewCard';
@@ -123,6 +130,18 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
         scoringWeights,
       ),
     [draftTitle, stats, keywordIntel, dataset.records, scoringWeights],
+  );
+
+  const similarMatches = useMemo(
+    () => findSimilarChannelTitles(draftTitle, dataset.records, 5),
+    [draftTitle, dataset.records],
+  );
+
+  const hasHighOverlap = similarMatches.some((m) => m.similarityPct >= 50);
+
+  const totalCollectionTitles = useMemo(
+    () => collections.reduce((sum, c) => sum + c.titles.length, 0),
+    [collections],
   );
 
   const analyzedVariations = useMemo(() => {
@@ -506,6 +525,91 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
 
       {/* Similar-Title Outcome Benchmarks */}
       <OutcomeBenchmarkCard title={draftTitle} dataset={dataset} />
+
+      {/* Existing Title Overlap Checker */}
+      <section className="surface-card rounded-xl p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800/80">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100 inline-flex items-center gap-2">
+              {hasHighOverlap && (
+                <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
+              )}
+              Existing Title Overlap Check
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Compares your draft against {dataset.records.length.toLocaleString()} titles in{' '}
+              <span className="font-medium">{dataset.name}</span> using Jaccard token &amp; bigram similarity.
+            </p>
+          </div>
+          {draftTitle.trim() && dataset.records.length > 0 && (
+            <span
+              className={`text-xs font-mono font-semibold px-2.5 py-1 rounded-md border self-start sm:self-auto ${
+                hasHighOverlap
+                  ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                  : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+              }`}
+            >
+              {hasHighOverlap
+                ? `High Overlap (${similarMatches[0].similarityPct.toFixed(0)}%)`
+                : similarMatches.length > 0
+                  ? `Low Overlap (max ${similarMatches[0].similarityPct.toFixed(0)}%)`
+                  : 'Original / No Overlap'}
+            </span>
+          )}
+        </div>
+
+        {dataset.records.length === 0 ? (
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Select a dataset with text titles (e.g., Curated Sample or imported CSV) to check for duplicate or overlapping concepts.
+          </p>
+        ) : !draftTitle.trim() ? (
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Start typing a draft title above to check for overlap with existing titles in your dataset.
+          </p>
+        ) : similarMatches.length === 0 ? (
+          <p className="text-xs text-emerald-700 dark:text-emerald-400">
+            No existing dataset titles share significant keyword or phrase overlap (≥ 15%) with this draft.
+          </p>
+        ) : (
+          <div className="space-y-2.5">
+            {hasHighOverlap && (
+              <p className="text-xs text-amber-700 dark:text-amber-300 bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-900/60 rounded-lg px-3 py-2">
+                At least one existing title closely resembles this draft (≥ 50% similarity). Consider a fresher hook or framing angle to avoid repetition.
+              </p>
+            )}
+            <div className="divide-y divide-slate-100 dark:divide-slate-800/70 border border-slate-200 dark:border-slate-800 rounded-lg">
+              {similarMatches.map((m) => (
+                <div
+                  key={m.record.id}
+                  className="p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => onDraftTitleChange(m.record.title)}
+                      className="text-left font-medium text-slate-900 dark:text-slate-100 hover:text-indigo-600 dark:hover:text-indigo-400 truncate block max-w-full cursor-pointer"
+                    >
+                      {m.record.title}
+                    </button>
+                    <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                      Shared: {m.sharedTerms.join(', ')}
+                    </p>
+                  </div>
+                  <span
+                    className={`font-mono tabular-nums font-semibold shrink-0 px-2 py-0.5 rounded-md ${
+                      m.similarityPct >= 50
+                        ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    {m.similarityPct.toFixed(1)}% match
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
 
       {/* Pattern-Grounded AI Title Brainstormer */}
       <TitleBrainstormerCard
@@ -958,8 +1062,36 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
                 <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
                   Saved Collections
                 </h2>
+                <span className="text-xs font-mono text-slate-400">({collections.length})</span>
               </div>
-              <span className="text-xs font-mono text-slate-400">{collections.length}</span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={totalCollectionTitles === 0}
+                  onClick={() => {
+                    const filename = exportCollectionsCsv(collections);
+                    onNotify('Exported Collections CSV', filename);
+                  }}
+                  title="Export all saved collections as CSV"
+                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
+                >
+                  <Download className="w-3 h-3" />
+                  CSV
+                </button>
+                <button
+                  type="button"
+                  disabled={totalCollectionTitles === 0}
+                  onClick={() => {
+                    const filename = exportCollectionsMarkdown(collections);
+                    onNotify('Exported Collections Markdown', filename);
+                  }}
+                  title="Export all saved collections as Markdown"
+                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
+                >
+                  <FileText className="w-3 h-3" />
+                  MD
+                </button>
+              </div>
             </div>
 
             <form onSubmit={handleCreateCollectionSubmit} className="mt-3 flex gap-2">

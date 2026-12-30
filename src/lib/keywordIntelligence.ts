@@ -429,3 +429,164 @@ export function compareKeywordSets(
     onlyInSecondary: onlyInSecondary.slice(0, 20),
   };
 }
+
+export const PATTERN_MATCHERS: Record<string, (title: string) => boolean> = {
+  numbers: (t) => /\d/.test(t),
+  question: (t) => t.includes('?'),
+  brackets: (t) => /[[()\u3010\u3011]/.test(t),
+  divider: (t) => /[:|\u2014]|\s-\s/.test(t),
+  exclamation: (t) => t.includes('!'),
+  allcaps: (t) => /\b[\p{Lu}]{3,}\b/u.test(t),
+  year: (t) => /\b20[0-3]\d\b/.test(t),
+};
+
+export function doesTitleMatchPattern(patternId: string, title: string): boolean {
+  const fn = PATTERN_MATCHERS[patternId];
+  return fn ? fn(title) : false;
+}
+
+export interface KeywordTrendEntry {
+  term: string;
+  earlierCount: number;
+  recentCount: number;
+  earlierPct: number;
+  recentPct: number;
+  deltaPp: number; // recentPct - earlierPct
+  trend: 'rising' | 'fading' | 'steady';
+}
+
+export interface KeywordTrendResult {
+  hasDates: boolean;
+  earlierLabel: string;
+  recentLabel: string;
+  earlierCount: number;
+  recentCount: number;
+  rising: KeywordTrendEntry[];
+  fading: KeywordTrendEntry[];
+}
+
+function formatShortPeriod(ts: number): string {
+  const d = new Date(ts);
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return `${months[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+}
+
+/**
+ * Splits dated records chronologically into an earlier half and recent half
+ * and identifies keywords whose title-share % increased (rising) or declined (fading).
+ */
+export function analyzeKeywordTrends(
+  records: TitleRecord[],
+  customStopWords: string[],
+  disabledDefaultStopWords: string[],
+  options?: { minWordLength?: number; maxWordLength?: number },
+): KeywordTrendResult {
+  const dated: Array<{ ts: number; rec: TitleRecord }> = [];
+  for (const rec of records) {
+    if (!rec.publishedAt) continue;
+    const ts = Date.parse(rec.publishedAt);
+    if (!Number.isFinite(ts)) continue;
+    dated.push({ ts, rec });
+  }
+
+  if (dated.length < 6) {
+    return {
+      hasDates: false,
+      earlierLabel: '',
+      recentLabel: '',
+      earlierCount: 0,
+      recentCount: 0,
+      rising: [],
+      fading: [],
+    };
+  }
+
+  dated.sort((a, b) => a.ts - b.ts);
+  const splitIdx = Math.floor(dated.length / 2);
+  const earlierSlice = dated.slice(0, splitIdx);
+  const recentSlice = dated.slice(splitIdx);
+
+  const stopWords = buildActiveStopWordSet(customStopWords, disabledDefaultStopWords);
+  const minLen = options?.minWordLength ?? 2;
+  const maxLen = options?.maxWordLength ?? 40;
+
+  const countDocTerms = (slice: Array<{ ts: number; rec: TitleRecord }>) => {
+    const counts = new Map<string, number>();
+    for (const item of slice) {
+      const seen = new Set<string>();
+      for (const tok of tokenizeTitle(item.rec.title)) {
+        const tokLen = [...tok].length;
+        if (stopWords.has(tok)) continue;
+        if (tokLen < minLen || tokLen > maxLen) continue;
+        if (/^\d+$/.test(tok) && tokLen === 1) continue;
+        if (!seen.has(tok)) {
+          seen.add(tok);
+          counts.set(tok, (counts.get(tok) ?? 0) + 1);
+        }
+      }
+    }
+    return counts;
+  };
+
+  const earlierCounts = countDocTerms(earlierSlice);
+  const recentCounts = countDocTerms(recentSlice);
+  const allTerms = new Set<string>([...earlierCounts.keys(), ...recentCounts.keys()]);
+
+  const earlierN = earlierSlice.length;
+  const recentN = recentSlice.length;
+  const entries: KeywordTrendEntry[] = [];
+
+  for (const term of allTerms) {
+    const eCount = earlierCounts.get(term) ?? 0;
+    const rCount = recentCounts.get(term) ?? 0;
+    if (eCount + rCount < 2) continue;
+
+    const earlierPct = (eCount / earlierN) * 100;
+    const recentPct = (rCount / recentN) * 100;
+    const deltaPp = recentPct - earlierPct;
+    const trend: 'rising' | 'fading' | 'steady' =
+      deltaPp >= 2.0 ? 'rising' : deltaPp <= -2.0 ? 'fading' : 'steady';
+
+    entries.push({
+      term,
+      earlierCount: eCount,
+      recentCount: rCount,
+      earlierPct,
+      recentPct,
+      deltaPp,
+      trend,
+    });
+  }
+
+  const rising = entries
+    .filter((e) => e.trend === 'rising')
+    .sort((a, b) => b.deltaPp - a.deltaPp || b.recentCount - a.recentCount)
+    .slice(0, 12);
+
+  const fading = entries
+    .filter((e) => e.trend === 'fading')
+    .sort((a, b) => a.deltaPp - b.deltaPp || b.earlierCount - a.earlierCount)
+    .slice(0, 12);
+
+  const earlierRangeStart = formatShortPeriod(earlierSlice[0].ts);
+  const earlierRangeEnd = formatShortPeriod(earlierSlice[earlierSlice.length - 1].ts);
+  const recentRangeStart = formatShortPeriod(recentSlice[0].ts);
+  const recentRangeEnd = formatShortPeriod(recentSlice[recentSlice.length - 1].ts);
+
+  return {
+    hasDates: true,
+    earlierLabel:
+      earlierRangeStart === earlierRangeEnd
+        ? earlierRangeStart
+        : `${earlierRangeStart} – ${earlierRangeEnd}`,
+    recentLabel:
+      recentRangeStart === recentRangeEnd
+        ? recentRangeStart
+        : `${recentRangeStart} – ${recentRangeEnd}`,
+    earlierCount: earlierN,
+    recentCount: recentN,
+    rising,
+    fading,
+  };
+}
+

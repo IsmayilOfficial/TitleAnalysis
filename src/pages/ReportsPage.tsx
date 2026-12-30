@@ -28,6 +28,7 @@ import {
   computeNormalityAndQqPlot,
   runMultiGroupOmnibusTests,
   runPatternOutcomeRegression,
+  runPostHocPairwiseTests,
 } from '../lib/advancedStats';
 import { analyzeReadability, scoreTitleWithConfig } from '../lib/titleScoring';
 import {
@@ -175,6 +176,19 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
     [comparisonEntries],
   );
 
+  const postHoc = useMemo(
+    () =>
+      comparisonEntries.length >= 3
+        ? runPostHocPairwiseTests(
+            comparisonEntries.map((c) => ({
+              name: c.dataset.name,
+              values: c.dataset.lengths,
+            })),
+          )
+        : null,
+    [comparisonEntries],
+  );
+
   const generatedTimestamp = useMemo(() => new Date().toLocaleString(), []);
 
   const togglePdfSection = (key: keyof PdfSectionOptions) => {
@@ -262,6 +276,12 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       available: omnibus !== null,
       hint: 'Requires 3+ datasets',
     },
+    {
+      key: 'postHocTests',
+      label: 'Games-Howell & Holm Post-Hoc',
+      available: postHoc !== null,
+      hint: 'Requires 3+ datasets',
+    },
   ];
 
   const enabledSectionCount = pdfSectionDefs.filter(
@@ -316,6 +336,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                   bootstrapCis,
                   regression,
                   omnibus,
+                  postHoc,
                   scoredVariations,
                   comparisonEntries,
                   sections: pdfSections,
@@ -386,6 +407,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                       comparisonMatrix: false,
                       hypothesisTests: false,
                       omnibusTests: false,
+                      postHocTests: false,
                     })
                   }
                   className="text-slate-600 dark:text-slate-400 hover:underline cursor-pointer"
