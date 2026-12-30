@@ -23,6 +23,7 @@ import {
   OmnibusComparisonResult,
   PostHocResult,
 } from './advancedStats';
+import { PublishingHeatmapResult } from './trendAnalysis';
 
 export interface PdfSectionOptions {
   metadata: boolean;
@@ -32,13 +33,16 @@ export interface PdfSectionOptions {
   percentiles: boolean;
   bins: boolean;
   trendChart: boolean;
+  heatmapChart: boolean;
   outcomeCorrelation: boolean;
   outcomeScatterChart: boolean;
   patternOutcomeImpact: boolean;
   bootstrapAndRegression: boolean;
+  residualPlotChart: boolean;
   keywords: boolean;
   variations: boolean;
   comparisonMatrix: boolean;
+  multiBoxPlotChart: boolean;
   hypothesisTests: boolean;
   omnibusTests: boolean;
   postHocTests: boolean;
@@ -52,13 +56,16 @@ export const DEFAULT_PDF_SECTIONS: PdfSectionOptions = {
   percentiles: true,
   bins: true,
   trendChart: true,
+  heatmapChart: true,
   outcomeCorrelation: true,
   outcomeScatterChart: true,
   patternOutcomeImpact: true,
   bootstrapAndRegression: true,
+  residualPlotChart: true,
   keywords: true,
   variations: true,
   comparisonMatrix: true,
+  multiBoxPlotChart: true,
   hypothesisTests: true,
   omnibusTests: true,
   postHocTests: true,
@@ -71,6 +78,7 @@ export interface PdfReportInput {
   keywordIntel: KeywordIntelligenceResult | null;
   outcomeCorrelation?: OutcomeCorrelationResult | null;
   trendAnalysis?: TrendAnalysisResult | null;
+  heatmap?: PublishingHeatmapResult | null;
   normality?: NormalityTestResult | null;
   bootstrapCis?: BootstrapCiResult | null;
   regression?: MultipleRegressionResult | null;
@@ -860,6 +868,298 @@ function renderQqPlotPngDataUrl(normality: NormalityTestResult): string | null {
   return canvas.toDataURL('image/png');
 }
 
+function renderHeatmapPngDataUrl(heatmap: PublishingHeatmapResult): string | null {
+  if (typeof document === 'undefined' || !heatmap.hasDates) return null;
+  const width = 1240;
+  const height = 400;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, width, height);
+  ctx.strokeStyle = '#e2e8f0';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(1, 1, width - 2, height - 2);
+
+  ctx.fillStyle = '#0f172a';
+  ctx.font = 'bold 20px system-ui, -apple-system, sans-serif';
+  ctx.fillText(
+    heatmap.hasTimeOfDay
+      ? 'Publishing Cadence Heatmap (Day of Week x UTC Hour)'
+      : 'Publishing Cadence by Day of Week (Date-Only Timestamps)',
+    32,
+    38,
+  );
+
+  const dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  if (heatmap.hasTimeOfDay) {
+    const padL = 82;
+    const padT = 66;
+    const gridW = width - padL - 36;
+    const gridH = height - padT - 48;
+    const cellW = gridW / 24;
+    const cellH = gridH / 7;
+    const maxC = Math.max(1, heatmap.maxCount);
+
+    for (let d = 0; d < 7; d++) {
+      ctx.fillStyle = '#475569';
+      ctx.font = '14px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(dayNames[d], padL - 12, padT + d * cellH + cellH / 2);
+
+      for (let h = 0; h < 24; h++) {
+        const count = heatmap.matrix7x24[d]?.[h]?.count ?? 0;
+        const ratio = count / maxC;
+        ctx.fillStyle =
+          count === 0
+            ? '#f1f5f9'
+            : `rgba(79, 70, 229, ${(0.18 + ratio * 0.82).toFixed(3)})`;
+        ctx.fillRect(padL + h * cellW + 2, padT + d * cellH + 2, cellW - 4, cellH - 4);
+      }
+    }
+
+    ctx.fillStyle = '#64748b';
+    ctx.font = '12px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    for (let h = 0; h < 24; h += 3) {
+      ctx.fillText(`${String(h).padStart(2, '0')}h`, padL + h * cellW + cellW / 2, padT + gridH + 10);
+    }
+  } else {
+    const padL = 82;
+    const padT = 74;
+    const chartW = width - padL - 60;
+    const chartH = height - padT - 54;
+    const barGap = 24;
+    const barW = (chartW - barGap * 6) / 7;
+    const maxDay = Math.max(1, heatmap.maxDayCount);
+
+    heatmap.dayTotals7.forEach((d, idx) => {
+      const h = (d.count / maxDay) * chartH;
+      const x = padL + idx * (barW + barGap);
+      const y = padT + chartH - h;
+      ctx.fillStyle = '#4f46e5';
+      ctx.fillRect(x, y, barW, h);
+
+      ctx.fillStyle = '#0f172a';
+      ctx.font = 'bold 14px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(String(d.count), x + barW / 2, y - 10);
+
+      ctx.fillStyle = '#475569';
+      ctx.font = '14px system-ui, -apple-system, sans-serif';
+      ctx.fillText(d.label, x + barW / 2, padT + chartH + 20);
+    });
+  }
+
+  return canvas.toDataURL('image/png');
+}
+
+function renderResidualPlotPngDataUrl(
+  regression: MultipleRegressionResult,
+): string | null {
+  if (typeof document === 'undefined' || regression.residuals.length < 3) return null;
+  const width = 1240;
+  const height = 430;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, width, height);
+  ctx.strokeStyle = '#e2e8f0';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(1, 1, width - 2, height - 2);
+
+  ctx.fillStyle = '#0f172a';
+  ctx.font = 'bold 20px system-ui, -apple-system, sans-serif';
+  ctx.fillText(
+    `Regression Residuals vs. Fitted (log10(${regression.outcomeLabel} + 1))`,
+    32,
+    36,
+  );
+
+  const padL = 88;
+  const padR = 40;
+  const padT = 62;
+  const padB = 56;
+  const plotW = width - padL - padR;
+  const plotH = height - padT - padB;
+
+  const xs = regression.residuals.map((p) => p.fitted);
+  const ys = regression.residuals.map((p) => p.residual);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const spanX = Math.max(0.01, maxX - minX);
+  const maxAbsY = Math.max(0.1, ...ys.map((y) => Math.abs(y)), regression.residualStdErr * 2.1);
+
+  const toX = (x: number) => padL + ((x - minX) / spanX) * plotW;
+  const toY = (y: number) => padT + plotH / 2 - (y / maxAbsY) * (plotH / 2);
+
+  // +/- 2 sigma bands
+  const twoSigma = regression.residualStdErr * 2;
+  if (twoSigma > 0 && twoSigma <= maxAbsY) {
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.setLineDash([6, 5]);
+    ctx.lineWidth = 1.5;
+    [twoSigma, -twoSigma].forEach((val) => {
+      ctx.beginPath();
+      ctx.moveTo(padL, toY(val));
+      ctx.lineTo(width - padR, toY(val));
+      ctx.stroke();
+    });
+    ctx.setLineDash([]);
+  }
+
+  // Zero line
+  ctx.strokeStyle = '#ef4444';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(padL, toY(0));
+  ctx.lineTo(width - padR, toY(0));
+  ctx.stroke();
+
+  // Axes
+  ctx.strokeStyle = '#94a3b8';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(padL, padT, plotW, plotH);
+
+  // Points
+  ctx.fillStyle = 'rgba(79, 70, 229, 0.55)';
+  const pts = regression.residuals.slice(0, 400);
+  for (const pt of pts) {
+    ctx.beginPath();
+    ctx.arc(toX(pt.fitted), toY(pt.residual), 4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Labels
+  ctx.fillStyle = '#475569';
+  ctx.font = '13px monospace';
+  ctx.textAlign = 'right';
+  ctx.fillText(`+${maxAbsY.toFixed(2)}`, padL - 10, padT + 10);
+  ctx.fillText('0.00', padL - 10, toY(0) + 4);
+  ctx.fillText(`-${maxAbsY.toFixed(2)}`, padL - 10, padT + plotH);
+
+  ctx.textAlign = 'center';
+  ctx.font = '14px system-ui, -apple-system, sans-serif';
+  ctx.fillText(`Fitted log10(${regression.outcomeLabel} + 1)`, padL + plotW / 2, height - 16);
+
+  return canvas.toDataURL('image/png');
+}
+
+function renderMultiBoxPlotPngDataUrl(
+  entries: Array<{ dataset: DatasetEntry; stats: FullStats }>,
+): string | null {
+  if (typeof document === 'undefined' || entries.length < 2) return null;
+  const width = 1240;
+  const height = Math.max(300, 120 + entries.length * 76);
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, width, height);
+  ctx.strokeStyle = '#e2e8f0';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(1, 1, width - 2, height - 2);
+
+  ctx.fillStyle = '#0f172a';
+  ctx.font = 'bold 20px system-ui, -apple-system, sans-serif';
+  ctx.fillText('Multi-Dataset Title Length Box Plot Comparison', 32, 38);
+
+  const padL = 240;
+  const padR = 46;
+  const padT = 70;
+  const padB = 46;
+  const plotW = width - padL - padR;
+
+  const globalMin = Math.min(...entries.map((e) => e.stats.min));
+  const globalMax = Math.max(...entries.map((e) => e.stats.max));
+  const span = Math.max(1, globalMax - globalMin);
+  const toX = (v: number) => padL + ((v - globalMin) / span) * plotW;
+
+  const palette = ['#4f46e5', '#10b981', '#8b5cf6', '#f59e0b'];
+
+  entries.forEach((entry, idx) => {
+    const cy = padT + idx * 76 + 32;
+    const st = entry.stats;
+    const color = palette[idx % palette.length];
+
+    // Label
+    ctx.fillStyle = '#1e293b';
+    ctx.font = 'bold 14px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    const shortName =
+      entry.dataset.name.length > 26
+        ? `${entry.dataset.name.slice(0, 24)}...`
+        : entry.dataset.name;
+    ctx.fillText(shortName, padL - 16, cy - 8);
+    ctx.fillStyle = '#64748b';
+    ctx.font = '12px monospace';
+    ctx.fillText(`n=${st.count} med=${st.median.toFixed(0)}`, padL - 16, cy + 12);
+
+    // Whisker line (Tukey fences clamped to min/max)
+    const wLow = Math.max(st.min, st.outliers.lowerFence);
+    const wHigh = Math.min(st.max, st.outliers.upperFence);
+    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(toX(wLow), cy);
+    ctx.lineTo(toX(wHigh), cy);
+    ctx.moveTo(toX(wLow), cy - 12);
+    ctx.lineTo(toX(wLow), cy + 12);
+    ctx.moveTo(toX(wHigh), cy - 12);
+    ctx.lineTo(toX(wHigh), cy + 12);
+    ctx.stroke();
+
+    // Box (Q1 to Q3)
+    const bx = toX(st.q1);
+    const bw = Math.max(4, toX(st.q3) - toX(st.q1));
+    ctx.fillStyle = `${color}30`;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2.5;
+    ctx.fillRect(bx, cy - 18, bw, 36);
+    ctx.strokeRect(bx, cy - 18, bw, 36);
+
+    // Median line
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(toX(st.median), cy - 18);
+    ctx.lineTo(toX(st.median), cy + 18);
+    ctx.stroke();
+  });
+
+  // Axis ticks
+  ctx.fillStyle = '#64748b';
+  ctx.font = '12px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  for (let i = 0; i <= 5; i++) {
+    const val = globalMin + (span * i) / 5;
+    const tx = toX(val);
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(tx, padT);
+    ctx.lineTo(tx, height - padB);
+    ctx.stroke();
+    ctx.fillText(`${Math.round(val)} ch`, tx, height - padB + 8);
+  }
+
+  return canvas.toDataURL('image/png');
+}
+
 export function buildStatisticalPdfDocument(input: PdfReportInput): jsPDF {
   const {
     dataset,
@@ -1266,6 +1566,22 @@ export function buildStatisticalPdfDocument(input: PdfReportInput): jsPDF {
     }
   }
 
+  // Publishing Cadence Heatmap PNG
+  if (sections.heatmapChart && input.heatmap?.hasDates) {
+    const heatmapPng = renderHeatmapPngDataUrl(input.heatmap);
+    if (heatmapPng) {
+      y = ensureRoom(doc, y, 72);
+      y = drawSectionHeading(
+        doc,
+        `${sectionNum}. Publishing Cadence Heatmap (${input.heatmap.totalDated.toLocaleString()} Dated Titles)`,
+        y,
+      );
+      sectionNum++;
+      doc.addImage(heatmapPng, 'PNG', 14, y, 182, 58.7);
+      y += 65;
+    }
+  }
+
   // Outcome Scatter Plot PNG (when outcome data exists)
   if (sections.outcomeScatterChart && outcomeCorrelation?.hasOutcomes) {
     const scatter = renderOutcomeScatterPngDataUrl(outcomeCorrelation);
@@ -1529,6 +1845,22 @@ export function buildStatisticalPdfDocument(input: PdfReportInput): jsPDF {
     }
   }
 
+  // Regression Residuals Plot PNG
+  if (sections.residualPlotChart && input.regression && input.regression.residuals.length >= 3) {
+    const resPng = renderResidualPlotPngDataUrl(input.regression);
+    if (resPng) {
+      y = ensureRoom(doc, y, 78);
+      y = drawSectionHeading(
+        doc,
+        `${sectionNum}. Multiple Regression Residual Diagnostics Plot`,
+        y,
+      );
+      sectionNum++;
+      doc.addImage(resPng, 'PNG', 14, y, 182, 63.1);
+      y += 70;
+    }
+  }
+
   // Keyword Intelligence & Structural Patterns (if real text records exist)
   if (sections.keywords && keywordIntel && keywordIntel.unigrams.length > 0) {
     y = drawSectionHeading(
@@ -1674,6 +2006,23 @@ export function buildStatisticalPdfDocument(input: PdfReportInput): jsPDF {
     });
 
     y = getLastTableY(doc, y + 30) + 8;
+  }
+
+  // Multi-Dataset Side-by-Side Box Plot PNG
+  if (sections.multiBoxPlotChart && comparisonEntries.length >= 2) {
+    const boxPng = renderMultiBoxPlotPngDataUrl(comparisonEntries);
+    if (boxPng) {
+      const boxHeightMm = Math.max(44, (182 * Math.max(300, 120 + comparisonEntries.length * 76)) / 1240);
+      y = ensureRoom(doc, y, boxHeightMm + 16);
+      y = drawSectionHeading(
+        doc,
+        `${sectionNum}. Multi-Dataset Box Plot Comparison`,
+        y,
+      );
+      sectionNum++;
+      doc.addImage(boxPng, 'PNG', 14, y, 182, boxHeightMm);
+      y += boxHeightMm + 7;
+    }
   }
 
   // Two-Sample Hypothesis Testing & Effect Sizes (Welch's t-test & Mann-Whitney U)

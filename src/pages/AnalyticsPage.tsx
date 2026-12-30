@@ -34,6 +34,15 @@ import { TrendTimeSeriesChart } from '../components/charts/TrendTimeSeriesChart'
 import { PublishingHeatmapChart } from '../components/charts/PublishingHeatmapChart';
 import { OutcomeScatterChart } from '../components/charts/OutcomeScatterChart';
 import { ResidualPlotChart } from '../components/charts/ResidualPlotChart';
+import { FeatureCorrelationMatrix } from '../components/charts/FeatureCorrelationMatrix';
+import { ParetoConcentrationChart } from '../components/charts/ParetoConcentrationChart';
+import { TopBottomCohortCard } from '../components/charts/TopBottomCohortCard';
+import {
+  compareTopVsBottomPerformers,
+  computeFeatureCorrelationMatrix,
+  computeOutcomePareto,
+  sliceDatasetRecords,
+} from '../lib/cohortAnalysis';
 import { DescribeTable } from '../components/DescribeTable';
 
 interface AnalyticsPageProps {
@@ -74,6 +83,11 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
   const [showPercentileLines, setShowPercentileLines] = useState(true);
   const [minFilter, setMinFilter] = useState<string>('');
   const [maxFilter, setMaxFilter] = useState<string>('');
+  const [sliceKeyword, setSliceKeyword] = useState<string>('');
+  const [slicePattern, setSlicePattern] = useState<string>('');
+  const [sliceDateFrom, setSliceDateFrom] = useState<string>('');
+  const [sliceDateTo, setSliceDateTo] = useState<string>('');
+  const [corrMethod, setCorrMethod] = useState<'pearson' | 'spearman'>('spearman');
   const [outlierSideFilter, setOutlierSideFilter] = useState<'all' | 'low' | 'high'>('all');
   const [outlierSearch, setOutlierSearch] = useState('');
   const [selectedBin, setSelectedBin] = useState<SelectedHistogramBin | null>(null);
@@ -85,7 +99,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
 
   useEffect(() => {
     setSelectedBin(null);
-  }, [dataset.id, binCount, minFilter, maxFilter]);
+  }, [dataset.id, binCount, minFilter, maxFilter, sliceKeyword, slicePattern, sliceDateFrom, sliceDateTo]);
 
   const jumpToOutliers = (side: 'all' | 'low' | 'high') => {
     setOutlierSideFilter(side);
@@ -94,14 +108,46 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
     }, 20);
   };
 
+  const hasSubgroupSlice =
+    sliceKeyword.trim() !== '' ||
+    slicePattern !== '' ||
+    sliceDateFrom !== '' ||
+    sliceDateTo !== '';
+
+  const hasAnyDates = useMemo(
+    () => dataset.records.some((r) => Boolean(r.publishedAt)),
+    [dataset.records],
+  );
+
+  const slicedRecords = useMemo(() => {
+    if (dataset.records.length === 0) return [];
+    const base = hasSubgroupSlice
+      ? sliceDatasetRecords(dataset.records, {
+          keyword: sliceKeyword,
+          patternId: slicePattern,
+          dateFrom: sliceDateFrom,
+          dateTo: sliceDateTo,
+        })
+      : dataset.records;
+    const minVal = minFilter.trim() === '' ? -Infinity : Number(minFilter);
+    const maxVal = maxFilter.trim() === '' ? Infinity : Number(maxFilter);
+    if (!Number.isFinite(minVal) && minVal !== -Infinity) return base;
+    if (!Number.isFinite(maxVal) && maxVal !== Infinity) return base;
+    if (minVal === -Infinity && maxVal === Infinity) return base;
+    return base.filter((r) => r.length >= minVal && r.length <= maxVal);
+  }, [dataset.records, hasSubgroupSlice, sliceKeyword, slicePattern, sliceDateFrom, sliceDateTo, minFilter, maxFilter]);
+
   const filteredLengths = useMemo(() => {
+    if (dataset.records.length > 0) {
+      return slicedRecords.map((r) => r.length);
+    }
     const minVal = minFilter.trim() === '' ? -Infinity : Number(minFilter);
     const maxVal = maxFilter.trim() === '' ? Infinity : Number(maxFilter);
     if (!Number.isFinite(minVal) && minVal !== -Infinity) return dataset.lengths;
     if (!Number.isFinite(maxVal) && maxVal !== Infinity) return dataset.lengths;
     if (minVal === -Infinity && maxVal === Infinity) return dataset.lengths;
     return dataset.lengths.filter((len) => len >= minVal && len <= maxVal);
-  }, [dataset.lengths, minFilter, maxFilter]);
+  }, [dataset.records.length, slicedRecords, dataset.lengths, minFilter, maxFilter]);
 
   const filteredStats: FullStats | null = useMemo(
     () => computeFullStats(filteredLengths, percentiles),
@@ -118,17 +164,15 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
     [compareDataset.lengths, percentiles],
   );
 
+  const activeRecords = dataset.records.length > 0 ? slicedRecords : dataset.records;
+
   const allOutlierRecords = useMemo(() => {
-    if (!filteredStats || dataset.records.length === 0) return [];
+    if (!filteredStats || activeRecords.length === 0) return [];
     const { lowerFence, upperFence } = filteredStats.outliers;
-    const minVal = minFilter.trim() === '' ? -Infinity : Number(minFilter);
-    const maxVal = maxFilter.trim() === '' ? Infinity : Number(maxFilter);
     const q = outlierSearch.trim().toLowerCase();
 
-    return dataset.records
+    return activeRecords
       .filter((r) => {
-        if (Number.isFinite(minVal) && r.length < minVal) return false;
-        if (Number.isFinite(maxVal) && r.length > maxVal) return false;
         const isLow = r.length < lowerFence;
         const isHigh = r.length > upperFence;
         if (!isLow && !isHigh) return false;
@@ -138,31 +182,29 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
         return true;
       })
       .sort((a, b) => b.length - a.length);
-  }, [filteredStats, dataset.records, minFilter, maxFilter, outlierSideFilter, outlierSearch]);
+  }, [filteredStats, activeRecords, outlierSideFilter, outlierSearch]);
 
-  const trendAnalysis = useMemo(() => analyzeTrends(dataset.records), [dataset.records]);
+  const trendAnalysis = useMemo(() => analyzeTrends(activeRecords), [activeRecords]);
   const heatmapResult = useMemo(
-    () => analyzePublishingHeatmap(dataset.records),
-    [dataset.records],
+    () => analyzePublishingHeatmap(activeRecords),
+    [activeRecords],
   );
   const availableOutcomeKeys = useMemo(
     () => Object.keys(dataset.availableOutcomeColumns ?? {}),
     [dataset.availableOutcomeColumns],
   );
 
+  const outcomeLabel = dataset.quality.outcomeColumn || 'views';
+
   const outcomeCorrelation = useMemo(
-    () =>
-      analyzeOutcomeCorrelation(
-        dataset.records,
-        dataset.quality.outcomeColumn || 'views',
-      ),
-    [dataset.records, dataset.quality.outcomeColumn],
+    () => analyzeOutcomeCorrelation(activeRecords, outcomeLabel),
+    [activeRecords, outcomeLabel],
   );
 
   const patternOutcomeStats = useMemo(() => {
-    if (!outcomeCorrelation.hasOutcomes || dataset.records.length === 0) return [];
-    return analyzeKeywordIntelligence(dataset.records, [], []).patterns;
-  }, [dataset.records, outcomeCorrelation.hasOutcomes]);
+    if (!outcomeCorrelation.hasOutcomes || activeRecords.length === 0) return [];
+    return analyzeKeywordIntelligence(activeRecords, [], []).patterns;
+  }, [activeRecords, outcomeCorrelation.hasOutcomes]);
 
   const normality = useMemo(
     () => computeNormalityAndQqPlot(filteredLengths),
@@ -177,15 +219,33 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
   const regression = useMemo(
     () =>
       outcomeCorrelation.hasOutcomes
-        ? runPatternOutcomeRegression(
-            dataset.records,
-            dataset.quality.outcomeColumn || 'views',
-          )
+        ? runPatternOutcomeRegression(activeRecords, outcomeLabel)
         : null,
-    [dataset.records, dataset.quality.outcomeColumn, outcomeCorrelation.hasOutcomes],
+    [activeRecords, outcomeLabel, outcomeCorrelation.hasOutcomes],
   );
 
-  const isFiltered = minFilter.trim() !== '' || maxFilter.trim() !== '';
+  const cohortComparison = useMemo(
+    () =>
+      outcomeCorrelation.hasOutcomes
+        ? compareTopVsBottomPerformers(activeRecords, outcomeLabel)
+        : null,
+    [activeRecords, outcomeLabel, outcomeCorrelation.hasOutcomes],
+  );
+
+  const correlationMatrix = useMemo(
+    () => computeFeatureCorrelationMatrix(activeRecords, outcomeLabel, corrMethod),
+    [activeRecords, outcomeLabel, corrMethod],
+  );
+
+  const paretoResult = useMemo(
+    () =>
+      outcomeCorrelation.hasOutcomes
+        ? computeOutcomePareto(activeRecords, outcomeLabel)
+        : null,
+    [activeRecords, outcomeLabel, outcomeCorrelation.hasOutcomes],
+  );
+
+  const isFiltered = minFilter.trim() !== '' || maxFilter.trim() !== '' || hasSubgroupSlice;
 
   return (
     <div className="space-y-6">
@@ -245,15 +305,68 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                   onClick={() => {
                     setMinFilter('');
                     setMaxFilter('');
+                    setSliceKeyword('');
+                    setSlicePattern('');
+                    setSliceDateFrom('');
+                    setSliceDateTo('');
                   }}
                   className="text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:underline ml-1 cursor-pointer"
                 >
-                  Clear
+                  Clear all
                 </button>
               )}
             </div>
           </div>
         </div>
+
+        {/* Subgroup Slicing Filter Bar */}
+        {dataset.records.length > 0 && (
+          <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800/80 flex flex-wrap items-center gap-2.5 text-xs">
+            <span className="font-medium text-slate-600 dark:text-slate-400">Slice subgroup:</span>
+            <input
+              type="search"
+              value={sliceKeyword}
+              onChange={(e) => setSliceKeyword(e.target.value)}
+              placeholder="Contains keyword..."
+              aria-label="Slice titles containing keyword"
+              className="w-44 px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+            />
+            <select
+              value={slicePattern}
+              onChange={(e) => setSlicePattern(e.target.value)}
+              aria-label="Slice titles by structural pattern"
+              className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 cursor-pointer"
+            >
+              <option value="">All patterns</option>
+              <option value="numbers">Has numbers</option>
+              <option value="question">Question (?)</option>
+              <option value="brackets">Brackets () / []</option>
+              <option value="divider">Divider (: | —)</option>
+              <option value="exclamation">Exclamation (!)</option>
+              <option value="allcaps">ALL-CAPS word</option>
+              <option value="year">Year (20xx)</option>
+            </select>
+            {hasAnyDates && (
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="date"
+                  value={sliceDateFrom}
+                  onChange={(e) => setSliceDateFrom(e.target.value)}
+                  aria-label="Slice start date"
+                  className="px-2 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+                />
+                <span className="text-slate-400">to</span>
+                <input
+                  type="date"
+                  value={sliceDateTo}
+                  onChange={(e) => setSliceDateTo(e.target.value)}
+                  aria-label="Slice end date"
+                  className="px-2 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+                />
+              </div>
+            )}
+          </div>
+        )}
 
         {isFiltered && (
           <p className="text-xs font-mono tabular-nums text-indigo-600 dark:text-indigo-400 mt-3">
@@ -1129,6 +1242,31 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
           </div>
         )}
       </section>
+
+      {/* Subgroup Cohort Comparison, Feature Correlation Matrix & Outcome Pareto */}
+      {(cohortComparison || correlationMatrix || paretoResult) && (
+        <section className="space-y-6">
+          {cohortComparison && (
+            <TopBottomCohortCard
+              comparison={cohortComparison}
+              onSendTitleToStudio={(title) => {
+                onSendTitleToStudio(title);
+                onNavigate?.('title-studio');
+              }}
+            />
+          )}
+
+          {correlationMatrix && (
+            <FeatureCorrelationMatrix
+              result={correlationMatrix}
+              method={corrMethod}
+              onMethodChange={setCorrMethod}
+            />
+          )}
+
+          {paretoResult && <ParetoConcentrationChart result={paretoResult} />}
+        </section>
+      )}
 
       {/* Quick Side-by-Side Comparison */}
       <section className="space-y-4">

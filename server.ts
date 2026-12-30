@@ -153,6 +153,22 @@ interface AnalystDatasetContext {
       pValue: number;
       significant05: boolean;
     }>;
+    vifWarnings?: Array<{
+      label: string;
+      vif: number;
+      level: string;
+    }>;
+  };
+  heatmapSummary?: {
+    hasTimeOfDay: boolean;
+    topDayLabel?: string;
+    topDayCount?: number;
+    topHourUtc?: number;
+    topCellCount?: number;
+  };
+  keywordTrendsSummary?: {
+    risingTerms: Array<{ term: string; deltaPp: number }>;
+    fadingTerms: Array<{ term: string; deltaPp: number }>;
   };
 }
 
@@ -242,8 +258,9 @@ async function startServer() {
       '4. Never claim that title length or structural patterns guarantee CTR, views, or YouTube search ranking; frame outcomeSummary correlations and pattern median/mean differences as observational associations.',
       '5. When outcomeSummary is present, cite exact Pearson r, Spearman rho, log-scale r, length bucket medians/means, top outcome keywords, and structural pattern impact p-values where relevant.',
       '6. When comparisonDataset is present, cite exact two-sample test statistics (Welch t, Hedges g, Mann-Whitney U/p, rank-biserial r) and keyword share percentage-point diffs accurately.',
-      '7. When normalitySummary, bootstrapCis, or regressionSummary are present, cite exact Jarque-Bera / Anderson-Darling p-values, bootstrap 95% CIs for mean and median, and OLS regression R²/Adj R²/F/p and coefficient % diffs strictly as observational diagnostics without claiming causality.',
-      '8. Keep answers concise, clear, and practical for YouTube creators and analysts.',
+      '7. When normalitySummary, bootstrapCis, or regressionSummary are present, cite exact Jarque-Bera / Anderson-Darling p-values, bootstrap 95% CIs for mean and median, OLS regression R²/Adj R²/F/p, coefficient % diffs, and any VIF multicollinearity warnings strictly as observational diagnostics without claiming causality.',
+      '8. When heatmapSummary or keywordTrendsSummary are present, cite exact peak publishing days/UTC hours (noting date-only timestamps when hasTimeOfDay is false) and rising/fading keyword percentage-point shifts.',
+      '9. Keep answers concise, clear, and practical for YouTube creators and analysts.',
     ].join('\n');
 
     const promptPayload = JSON.stringify(

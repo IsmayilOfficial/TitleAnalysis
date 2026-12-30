@@ -4,10 +4,12 @@ import {
   CheckCircle2,
   Film,
   Globe,
+  ImagePlus,
   Monitor,
   Search,
   Smartphone,
   Tv2,
+  X,
 } from 'lucide-react';
 import { getCodePointLength } from '../../lib/titleAnalysis';
 import { PIXEL_SURFACES, truncateByPixelWidth } from '../../lib/pixelTruncation';
@@ -29,6 +31,23 @@ export const YouTubePreviewCard: React.FC<YouTubePreviewCardProps> = ({
   const [surface, setSurface] = useState<SurfaceFilter>('all');
   const [previewTheme, setPreviewTheme] = useState<PreviewTheme>('dark');
   const [channelName, setChannelName] = useState('Your Channel');
+  const [thumbnailUrl, setThumbnailUrl] = useState<string | null>(null);
+  const [thumbnailName, setThumbnailName] = useState<string>('');
+
+  const handleThumbnailUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setThumbnailUrl(reader.result);
+        setThumbnailName(file.name);
+      }
+    };
+    reader.readAsDataURL(file);
+    event.target.value = '';
+  };
 
   const trimmed = title.trim();
   const displayTitle =
@@ -195,16 +214,45 @@ export const YouTubePreviewCard: React.FC<YouTubePreviewCardProps> = ({
           })}
         </div>
 
-        <label className="flex items-center gap-2 text-xs shrink-0 pt-1">
-          <span className="text-slate-500 dark:text-slate-400 whitespace-nowrap">Channel:</span>
-          <input
-            type="text"
-            value={channelName}
-            maxLength={40}
-            onChange={(e) => setChannelName(e.target.value)}
-            className="w-36 px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
-          />
-        </label>
+        <div className="flex flex-wrap items-center gap-2 shrink-0 pt-1">
+          <label className="flex items-center gap-2 text-xs">
+            <span className="text-slate-500 dark:text-slate-400 whitespace-nowrap">Channel:</span>
+            <input
+              type="text"
+              value={channelName}
+              maxLength={40}
+              onChange={(e) => setChannelName(e.target.value)}
+              className="w-36 px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+            />
+          </label>
+
+          <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 rounded-lg hover:bg-indigo-100 dark:hover:bg-indigo-900/60 cursor-pointer whitespace-nowrap">
+            <ImagePlus className="w-3.5 h-3.5" />
+            <span>{thumbnailUrl ? 'Change Thumbnail' : 'Upload Thumbnail'}</span>
+            <input
+              type="file"
+              accept="image/*"
+              onChange={handleThumbnailUpload}
+              className="sr-only"
+              aria-label="Upload local thumbnail image"
+            />
+          </label>
+
+          {thumbnailUrl && (
+            <button
+              type="button"
+              onClick={() => {
+                setThumbnailUrl(null);
+                setThumbnailName('');
+              }}
+              title={thumbnailName ? `Remove ${thumbnailName}` : 'Remove thumbnail'}
+              className="inline-flex items-center gap-1 px-2 py-1.5 text-xs text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+              Clear
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Live Safe-Zone Character Bar */}
@@ -266,9 +314,17 @@ export const YouTubePreviewCard: React.FC<YouTubePreviewCardProps> = ({
 
             <div className="max-w-[320px]">
               <div
-                className={`aspect-video w-full rounded-xl bg-gradient-to-br border relative flex items-center justify-center ${thumbBgClass}`}
+                className={`aspect-video w-full rounded-xl bg-gradient-to-br border relative overflow-hidden flex items-center justify-center ${thumbBgClass}`}
               >
-                <Tv2 className={`w-7 h-7 opacity-40 ${metaTextClass}`} />
+                {thumbnailUrl ? (
+                  <img
+                    src={thumbnailUrl}
+                    alt="Uploaded thumbnail preview"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <Tv2 className={`w-7 h-7 opacity-40 ${metaTextClass}`} />
+                )}
                 <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/80 text-white text-[10px] font-mono font-medium">
                   16:9
                 </span>
@@ -311,9 +367,17 @@ export const YouTubePreviewCard: React.FC<YouTubePreviewCardProps> = ({
 
             <div className="max-w-[290px] mx-auto rounded-lg overflow-hidden">
               <div
-                className={`aspect-video w-full rounded-lg bg-gradient-to-br border relative flex items-center justify-center ${thumbBgClass}`}
+                className={`aspect-video w-full rounded-lg bg-gradient-to-br border relative overflow-hidden flex items-center justify-center ${thumbBgClass}`}
               >
-                <Smartphone className={`w-6 h-6 opacity-40 ${metaTextClass}`} />
+                {thumbnailUrl ? (
+                  <img
+                    src={thumbnailUrl}
+                    alt="Uploaded thumbnail preview"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <Smartphone className={`w-6 h-6 opacity-40 ${metaTextClass}`} />
+                )}
                 <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/80 text-white text-[10px] font-mono font-medium">
                   16:9
                 </span>
@@ -355,12 +419,22 @@ export const YouTubePreviewCard: React.FC<YouTubePreviewCardProps> = ({
             </div>
 
             <div className="w-[180px] aspect-[9/14] mx-auto rounded-xl bg-gradient-to-b from-slate-800 via-indigo-950 to-black border border-white/10 relative overflow-hidden p-3 flex flex-col justify-end text-white">
-              <div className="absolute right-2.5 bottom-12 flex flex-col items-center gap-3 opacity-75">
+              {thumbnailUrl && (
+                <>
+                  <img
+                    src={thumbnailUrl}
+                    alt="Uploaded Shorts background preview"
+                    className="absolute inset-0 w-full h-full object-cover"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/30 to-black/15" />
+                </>
+              )}
+              <div className="absolute right-2.5 bottom-12 flex flex-col items-center gap-3 opacity-75 z-10">
                 <div className="w-5 h-5 rounded-full bg-white/20" />
                 <div className="w-5 h-5 rounded-full bg-white/20" />
                 <div className="w-5 h-5 rounded-full bg-white/20" />
               </div>
-              <div className="pr-7 space-y-1.5">
+              <div className="pr-7 space-y-1.5 relative z-10">
                 <div className="flex items-center gap-1.5 text-[10px] font-semibold">
                   <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[8px] ${avatarBgClass}`}>
                     {initials}
@@ -411,9 +485,17 @@ export const YouTubePreviewCard: React.FC<YouTubePreviewCardProps> = ({
               </div>
               <div className="flex items-center gap-3 pt-1">
                 <div
-                  className={`w-[116px] aspect-video rounded-lg bg-gradient-to-br border shrink-0 flex items-center justify-center ${thumbBgClass}`}
+                  className={`w-[116px] aspect-video rounded-lg bg-gradient-to-br border shrink-0 overflow-hidden flex items-center justify-center ${thumbBgClass}`}
                 >
-                  <Tv2 className="w-4 h-4 opacity-40" />
+                  {thumbnailUrl ? (
+                    <img
+                      src={thumbnailUrl}
+                      alt="Uploaded SERP thumbnail preview"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <Tv2 className="w-4 h-4 opacity-40" />
+                  )}
                 </div>
                 <p className="text-[12px] leading-[17px] opacity-85 line-clamp-2">
                   Uploaded by {channelName.trim() || 'Your Channel'} · Draft video preview showing
@@ -443,9 +525,17 @@ export const YouTubePreviewCard: React.FC<YouTubePreviewCardProps> = ({
 
             <div className="flex flex-col sm:flex-row items-start gap-3">
               <div
-                className={`w-full sm:w-[190px] aspect-video rounded-xl bg-gradient-to-br border shrink-0 relative flex items-center justify-center ${thumbBgClass}`}
+                className={`w-full sm:w-[190px] aspect-video rounded-xl bg-gradient-to-br border shrink-0 relative overflow-hidden flex items-center justify-center ${thumbBgClass}`}
               >
-                <Tv2 className={`w-6 h-6 opacity-40 ${metaTextClass}`} />
+                {thumbnailUrl ? (
+                  <img
+                    src={thumbnailUrl}
+                    alt="Uploaded search thumbnail preview"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <Tv2 className={`w-6 h-6 opacity-40 ${metaTextClass}`} />
+                )}
                 <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/80 text-white text-[10px] font-mono font-medium">
                   16:9
                 </span>
@@ -499,9 +589,17 @@ export const YouTubePreviewCard: React.FC<YouTubePreviewCardProps> = ({
               </div>
               <div className="md:col-span-4 flex items-start gap-2.5 p-2.5 rounded-lg border border-white/10 bg-black/5 dark:bg-white/5">
                 <div
-                  className={`w-[104px] aspect-video rounded-md bg-gradient-to-br border shrink-0 flex items-center justify-center ${thumbBgClass}`}
+                  className={`w-[104px] aspect-video rounded-md bg-gradient-to-br border shrink-0 overflow-hidden flex items-center justify-center ${thumbBgClass}`}
                 >
-                  <Tv2 className={`w-4 h-4 opacity-40 ${metaTextClass}`} />
+                  {thumbnailUrl ? (
+                    <img
+                      src={thumbnailUrl}
+                      alt="Uploaded sidebar thumbnail preview"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <Tv2 className={`w-4 h-4 opacity-40 ${metaTextClass}`} />
+                  )}
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="text-[12px] font-medium leading-[16px] break-words">

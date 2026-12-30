@@ -58,6 +58,8 @@ export interface DatasetEntry {
   quality: DatasetQualityReport;
   storageBackend?: 'builtin' | 'indexeddb' | 'localstorage' | 'session';
   availableOutcomeColumns?: Record<string, Array<number | null>>;
+  notes?: string;
+  tags?: string[];
   rawCsvPreview?: {
     headers: string[];
     rows: string[][];
@@ -334,4 +336,23 @@ export interface AnalystMessage {
   payload?: AnalystResponsePayload;
   error?: string;
   createdAt: string;
+  isOfflineSummary?: boolean;
 }
+
+export interface AbExperimentEntry {
+  id: string;
+  label: string;
+  variantA: string;
+  variantB: string;
+  startDate: string;
+  status: 'running' | 'completed';
+  viewsA?: number;
+  viewsB?: number;
+  ctrA?: number;
+  ctrB?: number;
+  winner?: 'A' | 'B' | 'tie';
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+

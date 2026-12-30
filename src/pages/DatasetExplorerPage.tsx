@@ -13,6 +13,7 @@ import {
   Plus,
   Scissors,
   Search,
+  Tag,
   Trash2,
   Upload,
   X,
@@ -116,6 +117,11 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
   // Inline row editing state
   const [editingRowId, setEditingRowId] = useState<number | null>(null);
   const [editingTitleValue, setEditingTitleValue] = useState('');
+
+  // Dataset notes & tags inline editor
+  const [editingMetaId, setEditingMetaId] = useState<string | null>(null);
+  const [metaTagsInput, setMetaTagsInput] = useState('');
+  const [metaNotesInput, setMetaNotesInput] = useState('');
 
   const stageFile = async (file: File) => {
     try {
@@ -284,7 +290,9 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
       (d) =>
         d.name.toLowerCase().includes(q) ||
         d.description.toLowerCase().includes(q) ||
-        d.provenance.toLowerCase().includes(q),
+        d.provenance.toLowerCase().includes(q) ||
+        (d.notes ?? '').toLowerCase().includes(q) ||
+        (d.tags ?? []).some((t) => t.toLowerCase().includes(q)),
     );
   }, [datasets, datasetSearch]);
 
@@ -937,6 +945,92 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
                     {ds.provenance} · {ds.storageBackend ?? (ds.isBuiltIn ? 'builtin' : 'indexeddb')}
                     {ds.quality.datedRowCount ? ` · ${ds.quality.datedRowCount} dated` : ''}
                   </p>
+
+                  {/* Tags & Notes */}
+                  {editingMetaId === ds.id ? (
+                    <div className="mt-2.5 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-2 text-xs">
+                      <input
+                        type="text"
+                        value={metaTagsInput}
+                        onChange={(e) => setMetaTagsInput(e.target.value)}
+                        placeholder="Tags (comma-separated, e.g., tech, q4)"
+                        aria-label="Dataset tags"
+                        className="w-full px-2 py-1 text-[11px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded text-slate-900 dark:text-slate-100"
+                      />
+                      <textarea
+                        rows={2}
+                        value={metaNotesInput}
+                        onChange={(e) => setMetaNotesInput(e.target.value)}
+                        placeholder="Add notes about this dataset..."
+                        aria-label="Dataset notes"
+                        className="w-full px-2 py-1 text-[11px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded text-slate-900 dark:text-slate-100"
+                      />
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setEditingMetaId(null)}
+                          className="text-[11px] text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const tags = Array.from(
+                              new Set(
+                                metaTagsInput
+                                  .split(',')
+                                  .map((t) => t.trim())
+                                  .filter(Boolean),
+                              ),
+                            ).slice(0, 12);
+                            const notes = metaNotesInput.trim() || undefined;
+                            onUpdateDataset({ ...ds, tags, notes });
+                            setEditingMetaId(null);
+                            onNotify('success', `Updated notes & tags for "${ds.name}"`);
+                          }}
+                          className="px-2 py-0.5 text-[11px] font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded cursor-pointer"
+                        >
+                          Save
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="mt-2 space-y-1.5">
+                      {(ds.tags?.length ?? 0) > 0 && (
+                        <div className="flex flex-wrap gap-1">
+                          {ds.tags!.map((tag) => (
+                            <span
+                              key={tag}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800/70"
+                            >
+                              <Tag className="w-2.5 h-2.5" />
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {ds.notes && (
+                        <p className="text-[11px] text-slate-600 dark:text-slate-300 italic line-clamp-2">
+                          “{ds.notes}”
+                        </p>
+                      )}
+                      {!ds.isBuiltIn && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingMetaId(ds.id);
+                            setMetaTagsInput((ds.tags ?? []).join(', '));
+                            setMetaNotesInput(ds.notes ?? '');
+                          }}
+                          className="inline-flex items-center gap-1 text-[11px] text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                        >
+                          <Pencil className="w-2.5 h-2.5" />
+                          {ds.notes || (ds.tags?.length ?? 0) > 0 ? 'Edit notes/tags' : 'Add notes/tags'}
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">

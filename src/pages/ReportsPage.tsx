@@ -22,7 +22,7 @@ import {
 } from '../lib/titleAnalysis';
 import { analyzeKeywordIntelligence } from '../lib/keywordIntelligence';
 import { analyzeOutcomeCorrelation } from '../lib/outcomeCorrelation';
-import { analyzeTrends } from '../lib/trendAnalysis';
+import { analyzePublishingHeatmap, analyzeTrends } from '../lib/trendAnalysis';
 import {
   computeBootstrapCIs,
   computeNormalityAndQqPlot,
@@ -142,6 +142,11 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
     [dataset.records],
   );
 
+  const heatmap = useMemo(
+    () => analyzePublishingHeatmap(dataset.records),
+    [dataset.records],
+  );
+
   const normality = useMemo(
     () => computeNormalityAndQqPlot(dataset.lengths),
     [dataset.lengths],
@@ -219,6 +224,12 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       hint: 'Requires date column',
     },
     {
+      key: 'heatmapChart',
+      label: 'Publishing Heatmap PNG',
+      available: heatmap.hasDates,
+      hint: 'Requires date column',
+    },
+    {
       key: 'outcomeScatterChart',
       label: 'Outcome Scatter Plot PNG',
       available: outcomeCorrelation.hasOutcomes,
@@ -247,6 +258,12 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       hint: 'Requires numeric data',
     },
     {
+      key: 'residualPlotChart',
+      label: 'Regression Residual Plot PNG',
+      available: Boolean(regression && regression.residuals.length >= 3),
+      hint: 'Requires regression model',
+    },
+    {
       key: 'keywords',
       label: 'Keywords & Patterns',
       available: Boolean(keywordIntel && keywordIntel.unigrams.length > 0),
@@ -261,6 +278,12 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
     {
       key: 'comparisonMatrix',
       label: 'Comparison Matrix',
+      available: comparisonEntries.length >= 2,
+      hint: 'Requires 2+ datasets',
+    },
+    {
+      key: 'multiBoxPlotChart',
+      label: 'Multi-Dataset Box Plot PNG',
       available: comparisonEntries.length >= 2,
       hint: 'Requires 2+ datasets',
     },
@@ -332,6 +355,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                   keywordIntel,
                   outcomeCorrelation,
                   trendAnalysis,
+                  heatmap,
                   normality,
                   bootstrapCis,
                   regression,
@@ -398,13 +422,16 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                       percentiles: true,
                       bins: false,
                       trendChart: false,
+                      heatmapChart: false,
                       outcomeCorrelation: false,
                       outcomeScatterChart: false,
                       patternOutcomeImpact: false,
                       bootstrapAndRegression: false,
+                      residualPlotChart: false,
                       keywords: false,
                       variations: false,
                       comparisonMatrix: false,
+                      multiBoxPlotChart: false,
                       hypothesisTests: false,
                       omnibusTests: false,
                       postHocTests: false,

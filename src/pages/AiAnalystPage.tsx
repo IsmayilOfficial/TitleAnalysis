@@ -4,6 +4,8 @@ import {
   Bot,
   CheckCircle2,
   Database,
+  Download,
+  FileText,
   GitCompare,
   Loader2,
   Send,
@@ -18,12 +20,16 @@ import {
 } from '../types/analysis';
 import {
   analyzeKeywordIntelligence,
+  analyzeKeywordTrends,
   compareKeywordSets,
 } from '../lib/keywordIntelligence';
-import { analyzeTrends } from '../lib/trendAnalysis';
+import { analyzePublishingHeatmap, analyzeTrends } from '../lib/trendAnalysis';
 import { analyzeOutcomeCorrelation } from '../lib/outcomeCorrelation';
 import { computeFullStats } from '../lib/titleAnalysis';
 import { compareTwoSamples } from '../lib/twoSampleTests';
+import { exportAnalystChatMarkdown } from '../lib/exportUtils';
+import { buildOfflineAnalystBriefing } from '../lib/offlineAnalyst';
+import { loadAnalystHistory, saveAnalystHistory } from '../lib/storage';
 import {
   computeBootstrapCIs,
   computeNormalityAndQqPlot,
@@ -52,13 +58,23 @@ export const AiAnalystPage: React.FC<AiAnalystPageProps> = ({
   customStopWords,
   disabledDefaultStopWords,
 }) => {
-  const [messages, setMessages] = useState<AnalystMessage[]>([]);
+  const [messages, setMessages] = useState<AnalystMessage[]>(() =>
+    loadAnalystHistory(dataset.id),
+  );
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [compareDatasetId, setCompareDatasetId] = useState<string>('');
   const [serviceStatus, setServiceStatus] = useState<'checking' | 'available' | 'unconfigured'>(
     'checking',
   );
+
+  useEffect(() => {
+    setMessages(loadAnalystHistory(dataset.id));
+  }, [dataset.id]);
+
+  useEffect(() => {
+    saveAnalystHistory(dataset.id, messages);
+  }, [dataset.id, messages]);
 
   useEffect(() => {
     let mounted = true;
@@ -99,6 +115,17 @@ export const AiAnalystPage: React.FC<AiAnalystPageProps> = ({
   );
 
   const trendSummary = useMemo(() => analyzeTrends(dataset.records), [dataset.records]);
+  const heatmapResult = useMemo(
+    () => analyzePublishingHeatmap(dataset.records),
+    [dataset.records],
+  );
+  const keywordTrends = useMemo(
+    () =>
+      dataset.records.length > 0
+        ? analyzeKeywordTrends(dataset.records, customStopWords, disabledDefaultStopWords)
+        : null,
+    [dataset.records, customStopWords, disabledDefaultStopWords],
+  );
 
   const outcomeCorrelation = useMemo(
     () =>
@@ -373,8 +400,51 @@ export const AiAnalystPage: React.FC<AiAnalystPageProps> = ({
               pValue: Number(c.pValue.toFixed(6)),
               significant05: c.significant05,
             })),
+            vifWarnings: regression.vifWarnings.map((w) => ({
+              label: w.label,
+              vif: Number(w.vif.toFixed(2)),
+              level: w.level,
+            })),
           }
         : undefined,
+      heatmapSummary: (() => {
+        if (!heatmapResult.hasDates) return undefined;
+        const topDay = [...heatmapResult.dayTotals7].sort((a, b) => b.count - a.count)[0];
+        let topCell: { day: number; hour: number; count: number } | null = null;
+        if (heatmapResult.hasTimeOfDay) {
+          for (const row of heatmapResult.matrix7x24) {
+            for (const cell of row) {
+              if (!topCell || cell.count > topCell.count) {
+                topCell = { day: cell.day, hour: cell.hour, count: cell.count };
+              }
+            }
+          }
+        }
+        const dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+        return {
+          hasTimeOfDay: heatmapResult.hasTimeOfDay,
+          topDayLabel: topDay?.label,
+          topDayCount: topDay?.count,
+          topHourUtc: topCell?.hour,
+          topCellCount: topCell?.count,
+          ...(topCell && heatmapResult.hasTimeOfDay
+            ? { topDayLabel: dayNames[topCell.day] }
+            : {}),
+        };
+      })(),
+      keywordTrendsSummary:
+        keywordTrends && keywordTrends.hasDates
+          ? {
+              risingTerms: keywordTrends.rising.slice(0, 6).map((t) => ({
+                term: t.term,
+                deltaPp: Number(t.deltaPp.toFixed(1)),
+              })),
+              fadingTerms: keywordTrends.fading.slice(0, 6).map((t) => ({
+                term: t.term,
+                deltaPp: Number(t.deltaPp.toFixed(1)),
+              })),
+            }
+          : undefined,
       comparisonDataset: compareContext ?? undefined,
     };
   }, [
@@ -383,6 +453,8 @@ export const AiAnalystPage: React.FC<AiAnalystPageProps> = ({
     stats,
     keywordIntel,
     trendSummary,
+    heatmapResult,
+    keywordTrends,
     outcomeCorrelation,
     normality,
     bootstrapCis,
@@ -442,6 +514,19 @@ export const AiAnalystPage: React.FC<AiAnalystPageProps> = ({
       if (!response.ok) {
         if (data.code === 'MISSING_API_KEY') {
           setServiceStatus('unconfigured');
+          const offlinePayload = buildOfflineAnalystBriefing(trimmed, datasetContext);
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `msg-a-${Date.now()}`,
+              role: 'assistant',
+              content: offlinePayload.answer,
+              payload: offlinePayload,
+              isOfflineSummary: true,
+              createdAt: new Date().toISOString(),
+            },
+          ]);
+          return;
         }
         setMessages((prev) => [
           ...prev,
@@ -477,19 +562,44 @@ export const AiAnalystPage: React.FC<AiAnalystPageProps> = ({
         },
       ]);
     } catch {
+      const offlinePayload = buildOfflineAnalystBriefing(trimmed, datasetContext);
       setMessages((prev) => [
         ...prev,
         {
           id: `msg-a-${Date.now()}`,
           role: 'assistant',
-          content: '',
-          error: 'Network error communicating with the server analyst endpoint.',
+          content: offlinePayload.answer,
+          payload: offlinePayload,
+          isOfflineSummary: true,
           createdAt: new Date().toISOString(),
         },
       ]);
     } finally {
       setLoading(false);
     }
+  };
+
+  const generateOfflineBriefing = (prompt = 'Provide an executive statistical briefing of this dataset.') => {
+    if (!datasetContext) return;
+    const offlinePayload = buildOfflineAnalystBriefing(prompt, datasetContext);
+    const now = new Date().toISOString();
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: `msg-u-${Date.now()}`,
+        role: 'user',
+        content: prompt,
+        createdAt: now,
+      },
+      {
+        id: `msg-a-${Date.now() + 1}`,
+        role: 'assistant',
+        content: offlinePayload.answer,
+        payload: offlinePayload,
+        isOfflineSummary: true,
+        createdAt: now,
+      },
+    ]);
   };
 
   if (!stats || !datasetContext) {
@@ -541,14 +651,24 @@ export const AiAnalystPage: React.FC<AiAnalystPageProps> = ({
             )}
 
             {messages.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setMessages([])}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                Clear Chat
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => exportAnalystChatMarkdown(dataset.name, messages)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 rounded-lg hover:bg-indigo-50 dark:hover:bg-indigo-950/40 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Export MD
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMessages([])}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Clear Chat
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -596,17 +716,26 @@ export const AiAnalystPage: React.FC<AiAnalystPageProps> = ({
         </div>
 
         {serviceStatus === 'unconfigured' && (
-          <div className="mt-4 flex items-start gap-2.5 p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-300">
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-            <div>
-              <p className="font-semibold">Server-side AI service requires GEMINI_API_KEY</p>
-              <p className="mt-0.5">
-                Configure <code className="font-mono">GEMINI_API_KEY</code> in{' '}
-                <span className="font-semibold">Settings &gt; Secrets</span> to enable AI-assisted
-                narrative insights. All statistical metrics, charts, and exports remain fully
-                functional offline.
-              </p>
+          <div className="mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-300">
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-semibold">Live AI unavailable — offline statistical briefing active</p>
+                <p className="mt-0.5">
+                  Questions will automatically return a deterministic, locally computed summary
+                  grounded in your dataset&apos;s metrics. Add <code className="font-mono">GEMINI_API_KEY</code>{' '}
+                  in <span className="font-semibold">Settings &gt; Secrets</span> to enable conversational AI.
+                </p>
+              </div>
             </div>
+            <button
+              type="button"
+              onClick={() => generateOfflineBriefing()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-amber-900 dark:text-amber-100 bg-amber-100 dark:bg-amber-900/60 border border-amber-300 dark:border-amber-700 rounded-lg hover:bg-amber-200/70 dark:hover:bg-amber-800/70 shrink-0 cursor-pointer self-start sm:self-auto"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              Generate Offline Briefing
+            </button>
           </div>
         )}
       </section>
@@ -649,13 +778,22 @@ export const AiAnalystPage: React.FC<AiAnalystPageProps> = ({
                     : 'bg-slate-50 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800 mr-auto max-w-3xl space-y-3'
                 }`}
               >
-                <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-slate-100">
+                <div className="flex flex-wrap items-center gap-2 font-semibold text-slate-900 dark:text-slate-100">
                   {msg.role === 'user' ? (
                     <span>Your Question</span>
                   ) : (
                     <>
                       <Bot className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                      <span>Data Analyst Response</span>
+                      <span>
+                        {msg.isOfflineSummary
+                          ? 'Offline Statistical Briefing'
+                          : 'Data Analyst Response'}
+                      </span>
+                      {msg.isOfflineSummary && (
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-medium bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                          Offline Summary
+                        </span>
+                      )}
                     </>
                   )}
                 </div>

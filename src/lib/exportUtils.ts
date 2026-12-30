@@ -1,4 +1,5 @@
 import {
+  AnalystMessage,
   DatasetEntry,
   FullStats,
   HistogramBin,
@@ -660,4 +661,62 @@ export function exportCollectionsMarkdown(
   return filename;
 }
 
+export function exportAnalystChatMarkdown(
+  datasetName: string,
+  messages: AnalystMessage[],
+): string {
+  const lines: string[] = [
+    `# AI Data Analyst Session — ${datasetName}`,
+    '',
+    `_Exported from TitleAnalysis Studio on ${new Date().toLocaleString()}_`,
+    '',
+  ];
 
+  for (const msg of messages) {
+    if (msg.role === 'user') {
+      lines.push('## Question', '', msg.content, '');
+      continue;
+    }
+
+    lines.push(
+      msg.isOfflineSummary ? '## Offline Statistical Briefing' : '## Data Analyst Response',
+      '',
+    );
+
+    if (msg.error) {
+      lines.push(`> Error: ${msg.error}`, '');
+      continue;
+    }
+
+    if (msg.payload) {
+      lines.push(msg.payload.answer, '');
+      if (msg.payload.factualEvidence.length > 0) {
+        lines.push('### Observed Dataset Facts', '');
+        for (const fact of msg.payload.factualEvidence) {
+          lines.push(`- ${fact}`);
+        }
+        lines.push('');
+      }
+      if (msg.payload.suggestions.length > 0) {
+        lines.push('### Suggestions', '');
+        for (const s of msg.payload.suggestions) {
+          lines.push(`- ${s}`);
+        }
+        lines.push('');
+      }
+      if (msg.payload.caveats.length > 0) {
+        lines.push('### Caveats', '');
+        for (const c of msg.payload.caveats) {
+          lines.push(`- ${c}`);
+        }
+        lines.push('');
+      }
+    } else if (msg.content) {
+      lines.push(msg.content, '');
+    }
+  }
+
+  const filename = `titleanalysis_analyst_${slugify(datasetName)}.md`;
+  triggerFileDownload(lines.join('\n'), filename, 'text/markdown;charset=utf-8;');
+  return filename;
+}

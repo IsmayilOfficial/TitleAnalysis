@@ -1,4 +1,6 @@
 import {
+  AbExperimentEntry,
+  AnalystMessage,
   AppSettings,
   DatasetEntry,
   SavedTitleCollection,
@@ -15,6 +17,8 @@ const STOPWORDS_CUSTOM_KEY = 'ta_studio_custom_stopwords_v1';
 const STOPWORDS_DISABLED_KEY = 'ta_studio_disabled_stopwords_v1';
 const COLLECTIONS_KEY = 'ta_studio_collections_v1';
 const SCORING_WEIGHTS_KEY = 'ta_studio_scoring_weights_v1';
+const AB_EXPERIMENTS_KEY = 'ta_studio_ab_experiments_v1';
+const ANALYST_HISTORY_KEY = 'ta_studio_analyst_history_v1';
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'system',
@@ -225,3 +229,53 @@ export function saveScoringWeights(weights: TitleScoringWeights): void {
     // ignore
   }
 }
+
+export function loadAbExperiments(): AbExperimentEntry[] {
+  try {
+    const raw = localStorage.getItem(AB_EXPERIMENTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveAbExperiments(entries: AbExperimentEntry[]): void {
+  try {
+    localStorage.setItem(AB_EXPERIMENTS_KEY, JSON.stringify(entries.slice(0, 100)));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadAnalystHistory(datasetId: string): AnalystMessage[] {
+  try {
+    const raw = localStorage.getItem(ANALYST_HISTORY_KEY);
+    if (!raw) return [];
+    const map = JSON.parse(raw) as Record<string, AnalystMessage[]>;
+    const list = map?.[datasetId];
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveAnalystHistory(datasetId: string, messages: AnalystMessage[]): void {
+  try {
+    const raw = localStorage.getItem(ANALYST_HISTORY_KEY);
+    const map = raw ? (JSON.parse(raw) as Record<string, AnalystMessage[]>) : {};
+    map[datasetId] = messages.slice(-40);
+    // Keep at most 15 dataset threads to avoid filling localStorage
+    const keys = Object.keys(map);
+    if (keys.length > 15) {
+      for (const oldKey of keys.slice(0, keys.length - 15)) {
+        delete map[oldKey];
+      }
+    }
+    localStorage.setItem(ANALYST_HISTORY_KEY, JSON.stringify(map));
+  } catch {
+    // ignore
+  }
+}
+

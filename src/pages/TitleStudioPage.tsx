@@ -41,6 +41,8 @@ import { OutcomeBenchmarkCard } from '../components/studio/OutcomeBenchmarkCard'
 import { TitleBrainstormerCard } from '../components/studio/TitleBrainstormerCard';
 import { TitleFixChecklist } from '../components/studio/TitleFixChecklist';
 import { AbPreviewCard } from '../components/studio/AbPreviewCard';
+import { AbExperimentTrackerCard } from '../components/studio/AbExperimentTrackerCard';
+import { BatchTitleScorerCard } from '../components/studio/BatchTitleScorerCard';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 
 interface TitleStudioPageProps {
@@ -1222,6 +1224,23 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
           </section>
         </div>
       </div>
+
+      {/* Batch Score CSV / Pasted Draft Titles */}
+      <BatchTitleScorerCard
+        dataset={dataset}
+        stats={stats}
+        keywordIntel={keywordIntel}
+        weights={scoringWeights}
+        onUseDraft={onDraftTitleChange}
+        onNotify={onNotify}
+      />
+
+      {/* Live A/B Title Experiment Log */}
+      <AbExperimentTrackerCard
+        currentDraft={draftTitle}
+        onLoadDraft={onDraftTitleChange}
+        onNotify={onNotify}
+      />
 
       <ConfirmDialog
         open={confirmClearOpen}
