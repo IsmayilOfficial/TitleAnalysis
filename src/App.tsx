@@ -123,6 +123,17 @@ export function App() {
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
+  const [titleStudioInitialTab, setTitleStudioInitialTab] = useState<
+    'editor' | 'visual-lab' | 'readiness' | 'generators' | 'pipeline' | 'lab'
+  >('editor');
+
+  const handleNavigateToStudioTab = useCallback(
+    (tab: 'editor' | 'visual-lab' | 'readiness' | 'generators' | 'pipeline' | 'lab') => {
+      setTitleStudioInitialTab(tab);
+      setActivePage('title-studio');
+    },
+    [],
+  );
 
   // Chart & stats interactive controls
   const [percentiles, setPercentiles] = useState<number[]>(DEFAULT_PERCENTILES);
@@ -784,6 +795,7 @@ export function App() {
               onTriggerCsvUpload={() => quickCsvInputRef.current?.click()}
               onSendTitleToStudio={setDraftTitle}
               onNavigate={setActivePage}
+              onNavigateToStudioTab={handleNavigateToStudioTab}
               onOpenTour={() => setTourOpen(true)}
             />
           )}
@@ -863,6 +875,7 @@ export function App() {
               onUpdateScoringWeights={handleUpdateScoringWeights}
               customStopWords={customStopWords}
               disabledDefaultStopWords={disabledDefaultStopWords}
+              initialTab={titleStudioInitialTab}
               onNotify={(title, desc) => pushToast('success', title, desc)}
             />
           )}

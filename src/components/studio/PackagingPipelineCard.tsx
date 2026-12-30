@@ -24,6 +24,7 @@ import {
   savePipelineItems,
 } from '../../lib/storage';
 import { analyzeReadability } from '../../lib/titleScoring';
+import { ContentCalendarView } from './ContentCalendarView';
 
 interface PackagingPipelineCardProps {
   currentDraft: string;
@@ -88,6 +89,7 @@ export const PackagingPipelineCard: React.FC<PackagingPipelineCardProps> = ({
   const [thumbs, setThumbs] = useState<ThumbnailDraft[]>(() => loadThumbnailDrafts());
   const [showAddForm, setShowAddForm] = useState(false);
   const [stageFilter, setStageFilter] = useState<'all' | PackagingStage>('all');
+  const [viewMode, setViewMode] = useState<'board' | 'calendar'>('board');
 
   const [topic, setTopic] = useState('');
   const [titleDraft, setTitleDraft] = useState('');
@@ -282,6 +284,31 @@ export const PackagingPipelineCard: React.FC<PackagingPipelineCardProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-slate-900">
+            <button
+              type="button"
+              onClick={() => setViewMode('board')}
+              className={`px-2.5 py-1 rounded text-xs font-medium cursor-pointer ${
+                viewMode === 'board'
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              Board
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('calendar')}
+              className={`px-2.5 py-1 rounded text-xs font-medium cursor-pointer ${
+                viewMode === 'calendar'
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              Calendar
+            </button>
+          </div>
+
           <button
             type="button"
             disabled={!currentDraft.trim()}
@@ -391,34 +418,47 @@ export const PackagingPipelineCard: React.FC<PackagingPipelineCardProps> = ({
         </form>
       )}
 
-      {/* Stage Filter Strip */}
-      <div className="flex flex-wrap items-center gap-1.5">
-        <button
-          type="button"
-          onClick={() => setStageFilter('all')}
-          className={`px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
-            stageFilter === 'all'
-              ? 'bg-indigo-600 text-white'
-              : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-          }`}
-        >
-          All Stages ({items.length})
-        </button>
-        {STAGES.map((s) => (
-          <button
-            key={s.id}
-            type="button"
-            onClick={() => setStageFilter(s.id)}
-            className={`px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
-              stageFilter === s.id
-                ? 'bg-indigo-600 text-white'
-                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-            }`}
-          >
-            {s.label} ({countsByStage[s.id]})
-          </button>
-        ))}
-      </div>
+      {viewMode === 'calendar' ? (
+        <ContentCalendarView
+          items={items}
+          onUpdateItem={(updated) => {
+            persist(items.map((i) => (i.id === updated.id ? updated : i)));
+          }}
+          onDeleteItem={handleDelete}
+          onLoadDraft={onLoadDraft}
+          onJumpToAbLab={onJumpToAbLab}
+          onNotify={onNotify}
+        />
+      ) : (
+        <>
+          {/* Stage Filter Strip */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setStageFilter('all')}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                stageFilter === 'all'
+                  ? 'bg-indigo-600 text-white'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+              }`}
+            >
+              All Stages ({items.length})
+            </button>
+            {STAGES.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => setStageFilter(s.id)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                  stageFilter === s.id
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                }`}
+              >
+                {s.label} ({countsByStage[s.id]})
+              </button>
+            ))}
+          </div>
 
       {items.length === 0 ? (
         <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-800 py-10 px-4 text-center text-xs text-slate-500 dark:text-slate-400">
@@ -563,6 +603,8 @@ export const PackagingPipelineCard: React.FC<PackagingPipelineCardProps> = ({
           })}
         </div>
       )}
-    </section>
-  );
+    </>
+  )}
+</section>
+);
 };

@@ -2,11 +2,14 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  BarChart2,
   Bookmark,
   Calendar,
   Download,
   PenTool,
+  PlayCircle,
   Search,
+  Sparkles,
   TrendingUp,
   X,
 } from 'lucide-react';
@@ -61,6 +64,52 @@ import {
   sliceDatasetRecords,
 } from '../lib/cohortAnalysis';
 import { DescribeTable } from '../components/DescribeTable';
+import { YouTubeStudioFunnelCard } from '../components/charts/YouTubeStudioFunnelCard';
+
+export type AnalyticsSubTab =
+  | 'distribution'
+  | 'outcomes'
+  | 'trends'
+  | 'content'
+  | 'studio-funnel';
+
+const ANALYTICS_TABS: Array<{
+  id: AnalyticsSubTab;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  description: string;
+}> = [
+  {
+    id: 'distribution',
+    label: 'Distribution & Spread',
+    icon: BarChart2,
+    description: 'Histogram, Box Plot, ECDF, Q-Q Plot, and Outliers Table',
+  },
+  {
+    id: 'outcomes',
+    label: 'Outcomes & Regression',
+    icon: TrendingUp,
+    description: 'Scatter, Residuals, Correlation Matrix, and Cohort Comparison',
+  },
+  {
+    id: 'trends',
+    label: 'Trends & Heatmaps',
+    icon: Calendar,
+    description: 'Time-series shifts, moving averages, and publishing heatmaps',
+  },
+  {
+    id: 'content',
+    label: 'Content & Hooks',
+    icon: Sparkles,
+    description: 'Content pillars, hook archetypes, and optimal length curves',
+  },
+  {
+    id: 'studio-funnel',
+    label: 'YouTube Studio Funnel',
+    icon: PlayCircle,
+    description: 'Shorts vs Long-Form split, Impressions CTR sweet spot, and retention',
+  },
+];
 
 interface AnalyticsPageProps {
   dataset: DatasetEntry;
@@ -97,6 +146,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
   onNavigate,
   onNotify,
 }) => {
+  const [analyticsTab, setAnalyticsTab] = useState<AnalyticsSubTab>('distribution');
   const [showPercentileLines, setShowPercentileLines] = useState(true);
   const [minFilter, setMinFilter] = useState<string>('');
   const [maxFilter, setMaxFilter] = useState<string>('');
@@ -535,6 +585,29 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
           </p>
         )}
       </section>
+
+      {/* Sub-Tab Navigation Bar */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
+        {ANALYTICS_TABS.map((tab) => {
+          const Icon = tab.icon;
+          const isActive = analyticsTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setAnalyticsTab(tab.id)}
+              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-medium cursor-pointer transition-all ${
+                isActive
+                  ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-600/20'
+                  : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+      </div>
 
       {/* Main Histogram + Describe Table */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
@@ -1502,121 +1575,131 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
         </section>
       )}
 
-      {/* Quick Side-by-Side Comparison */}
-      <section className="space-y-4">
-        <div className="surface-card rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              Quick Dataset Density Comparison
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Compare <span className="font-medium">{dataset.name}</span> against any other loaded
-              dataset.
-            </p>
-          </div>
-          <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
-            <span>Compare with:</span>
-            <select
-              value={compareDataset.id}
-              onChange={(e) => setCompareDatasetId(e.target.value)}
-              className="px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 cursor-pointer"
-            >
-              {datasets.map((ds) => (
-                <option key={ds.id} value={ds.id}>
-                  {ds.name} ({ds.lengths.length.toLocaleString()})
-                </option>
-              ))}
-            </select>
-          </label>
+      {analyticsTab === 'studio-funnel' && (
+        <div className="space-y-6">
+          <YouTubeStudioFunnelCard
+            records={dataset.records}
+            onJumpToPipeline={() => onNavigate?.('title-studio')}
+            onNotify={(title, desc) => onNotify('success', title, desc)}
+          />
+
+          {/* Quick Side-by-Side Comparison */}
+          <section className="space-y-4">
+            <div className="surface-card rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                  Quick Dataset Density Comparison
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Compare <span className="font-medium">{dataset.name}</span> against any other loaded
+                  dataset.
+                </p>
+              </div>
+              <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
+                <span>Compare with:</span>
+                <select
+                  value={compareDataset.id}
+                  onChange={(e) => setCompareDatasetId(e.target.value)}
+                  className="px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 cursor-pointer"
+                >
+                  {datasets.map((ds) => (
+                    <option key={ds.id} value={ds.id}>
+                      {ds.name} ({ds.lengths.length.toLocaleString()})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <ComparisonOverlayChart
+              primary={dataset}
+              secondary={compareDataset}
+              binCount={binCount}
+            />
+
+            {filteredStats && compareStats && (
+              <div className="surface-card rounded-xl p-5 overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                      <th className="py-2 text-left font-medium">Metric</th>
+                      <th className="py-2 text-right font-medium">{dataset.name}</th>
+                      <th className="py-2 text-right font-medium">{compareDataset.name}</th>
+                      <th className="py-2 text-right font-medium">Difference</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 font-mono tabular-nums">
+                    <tr>
+                      <td className="py-2 text-slate-600 dark:text-slate-400">Count</td>
+                      <td className="py-2 text-right text-slate-900 dark:text-slate-100">
+                        {filteredStats.count.toLocaleString()}
+                      </td>
+                      <td className="py-2 text-right text-slate-900 dark:text-slate-100">
+                        {compareStats.count.toLocaleString()}
+                      </td>
+                      <td className="py-2 text-right text-slate-500">
+                        {(filteredStats.count - compareStats.count).toLocaleString()}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="py-2 text-slate-600 dark:text-slate-400">Mean</td>
+                      <td className="py-2 text-right text-slate-900 dark:text-slate-100">
+                        {filteredStats.mean.toFixed(2)}
+                      </td>
+                      <td className="py-2 text-right text-slate-900 dark:text-slate-100">
+                        {compareStats.mean.toFixed(2)}
+                      </td>
+                      <td className="py-2 text-right text-indigo-600 dark:text-indigo-400">
+                        {filteredStats.mean - compareStats.mean >= 0 ? '+' : ''}
+                        {(filteredStats.mean - compareStats.mean).toFixed(2)}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="py-2 text-slate-600 dark:text-slate-400">Median (P50)</td>
+                      <td className="py-2 text-right text-slate-900 dark:text-slate-100">
+                        {filteredStats.median.toFixed(1)}
+                      </td>
+                      <td className="py-2 text-right text-slate-900 dark:text-slate-100">
+                        {compareStats.median.toFixed(1)}
+                      </td>
+                      <td className="py-2 text-right text-indigo-600 dark:text-indigo-400">
+                        {filteredStats.median - compareStats.median >= 0 ? '+' : ''}
+                        {(filteredStats.median - compareStats.median).toFixed(1)}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="py-2 text-slate-600 dark:text-slate-400">Std. Deviation</td>
+                      <td className="py-2 text-right text-slate-900 dark:text-slate-100">
+                        {filteredStats.std.toFixed(2)}
+                      </td>
+                      <td className="py-2 text-right text-slate-900 dark:text-slate-100">
+                        {compareStats.std.toFixed(2)}
+                      </td>
+                      <td className="py-2 text-right text-indigo-600 dark:text-indigo-400">
+                        {filteredStats.std - compareStats.std >= 0 ? '+' : ''}
+                        {(filteredStats.std - compareStats.std).toFixed(2)}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="py-2 text-slate-600 dark:text-slate-400">IQR</td>
+                      <td className="py-2 text-right text-slate-900 dark:text-slate-100">
+                        {filteredStats.iqr.toFixed(1)}
+                      </td>
+                      <td className="py-2 text-right text-slate-900 dark:text-slate-100">
+                        {compareStats.iqr.toFixed(1)}
+                      </td>
+                      <td className="py-2 text-right text-indigo-600 dark:text-indigo-400">
+                        {filteredStats.iqr - compareStats.iqr >= 0 ? '+' : ''}
+                        {(filteredStats.iqr - compareStats.iqr).toFixed(1)}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
         </div>
-
-        <ComparisonOverlayChart
-          primary={dataset}
-          secondary={compareDataset}
-          binCount={binCount}
-        />
-
-        {filteredStats && compareStats && (
-          <div className="surface-card rounded-xl p-5 overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
-                  <th className="py-2 text-left font-medium">Metric</th>
-                  <th className="py-2 text-right font-medium">{dataset.name}</th>
-                  <th className="py-2 text-right font-medium">{compareDataset.name}</th>
-                  <th className="py-2 text-right font-medium">Difference</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 font-mono tabular-nums">
-                <tr>
-                  <td className="py-2 text-slate-600 dark:text-slate-400">Count</td>
-                  <td className="py-2 text-right text-slate-900 dark:text-slate-100">
-                    {filteredStats.count.toLocaleString()}
-                  </td>
-                  <td className="py-2 text-right text-slate-900 dark:text-slate-100">
-                    {compareStats.count.toLocaleString()}
-                  </td>
-                  <td className="py-2 text-right text-slate-500">
-                    {(filteredStats.count - compareStats.count).toLocaleString()}
-                  </td>
-                </tr>
-                <tr>
-                  <td className="py-2 text-slate-600 dark:text-slate-400">Mean</td>
-                  <td className="py-2 text-right text-slate-900 dark:text-slate-100">
-                    {filteredStats.mean.toFixed(2)}
-                  </td>
-                  <td className="py-2 text-right text-slate-900 dark:text-slate-100">
-                    {compareStats.mean.toFixed(2)}
-                  </td>
-                  <td className="py-2 text-right text-indigo-600 dark:text-indigo-400">
-                    {filteredStats.mean - compareStats.mean >= 0 ? '+' : ''}
-                    {(filteredStats.mean - compareStats.mean).toFixed(2)}
-                  </td>
-                </tr>
-                <tr>
-                  <td className="py-2 text-slate-600 dark:text-slate-400">Median (P50)</td>
-                  <td className="py-2 text-right text-slate-900 dark:text-slate-100">
-                    {filteredStats.median.toFixed(1)}
-                  </td>
-                  <td className="py-2 text-right text-slate-900 dark:text-slate-100">
-                    {compareStats.median.toFixed(1)}
-                  </td>
-                  <td className="py-2 text-right text-indigo-600 dark:text-indigo-400">
-                    {filteredStats.median - compareStats.median >= 0 ? '+' : ''}
-                    {(filteredStats.median - compareStats.median).toFixed(1)}
-                  </td>
-                </tr>
-                <tr>
-                  <td className="py-2 text-slate-600 dark:text-slate-400">Std. Deviation</td>
-                  <td className="py-2 text-right text-slate-900 dark:text-slate-100">
-                    {filteredStats.std.toFixed(2)}
-                  </td>
-                  <td className="py-2 text-right text-slate-900 dark:text-slate-100">
-                    {compareStats.std.toFixed(2)}
-                  </td>
-                  <td className="py-2 text-right text-indigo-600 dark:text-indigo-400">
-                    {filteredStats.std - compareStats.std >= 0 ? '+' : ''}
-                    {(filteredStats.std - compareStats.std).toFixed(2)}
-                  </td>
-                </tr>
-                <tr>
-                  <td className="py-2 text-slate-600 dark:text-slate-400">IQR</td>
-                  <td className="py-2 text-right text-slate-900 dark:text-slate-100">
-                    {filteredStats.iqr.toFixed(1)}
-                  </td>
-                  <td className="py-2 text-right text-slate-900 dark:text-slate-100">
-                    {compareStats.iqr.toFixed(1)}
-                  </td>
-                  <td className="py-2 text-right text-indigo-600 dark:text-indigo-400">
-                    {filteredStats.iqr - compareStats.iqr >= 0 ? '+' : ''}
-                    {(filteredStats.iqr - compareStats.iqr).toFixed(1)}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+      )}
     </div>
   );
 };

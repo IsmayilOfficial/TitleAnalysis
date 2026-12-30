@@ -8,6 +8,7 @@ import {
   Download,
   FlaskConical,
   Plus,
+  Share2,
   Sparkles,
   Trash2,
   Trophy,
@@ -27,6 +28,7 @@ import {
 } from '../../lib/abSignificance';
 import { exportAbExperimentsCsv } from '../../lib/exportUtils';
 import { AbTrajectoryChart } from './AbTrajectoryChart';
+import { AbExperimentShareModal } from './AbExperimentShareModal';
 
 interface AbExperimentTrackerCardProps {
   currentDraft: string;
@@ -108,6 +110,7 @@ export const AbExperimentTrackerCard: React.FC<AbExperimentTrackerCardProps> = (
   const [activeCheckInId, setActiveCheckInId] = useState<string | null>(null);
   const [checkInForms, setCheckInForms] = useState<Record<string, CheckInFormState>>({});
   const [expandedTimelines, setExpandedTimelines] = useState<Record<string, boolean>>({});
+  const [shareModalExp, setShareModalExp] = useState<AbExperimentEntry | null>(null);
 
   const sampleSize = useMemo(
     () =>
@@ -1070,6 +1073,15 @@ export const AbExperimentTrackerCard: React.FC<AbExperimentTrackerCardProps> = (
                     </select>
                     <button
                       type="button"
+                      onClick={() => setShareModalExp(exp)}
+                      title="Generate share card & export JSON"
+                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+                    >
+                      <Share2 className="w-3 h-3 text-indigo-500" />
+                      <span>Share</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => removeEntry(exp.id)}
                       aria-label="Delete experiment"
                       className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
@@ -1498,6 +1510,13 @@ export const AbExperimentTrackerCard: React.FC<AbExperimentTrackerCardProps> = (
           })}
         </div>
       )}
+
+      <AbExperimentShareModal
+        experiment={shareModalExp}
+        isOpen={Boolean(shareModalExp)}
+        onClose={() => setShareModalExp(null)}
+        onNotify={onNotify}
+      />
     </section>
   );
 };

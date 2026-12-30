@@ -7,6 +7,7 @@ import {
   ImagePlus,
   LayoutGrid,
   Monitor,
+  Palette,
   Search,
   Smartphone,
   Tv2,
@@ -25,6 +26,7 @@ interface YouTubePreviewCardProps {
   neighborTitles?: string[];
   selectedThumbId?: string | null;
   onSelectThumbId?: (id: string | null) => void;
+  onOpenThumbnailStudio?: () => void;
 }
 
 type SurfaceFilter = 'compare' | 'all' | 'feed' | 'desktop' | 'mobile' | 'shorts' | 'search' | 'google' | 'watch';
@@ -38,6 +40,7 @@ export const YouTubePreviewCard: React.FC<YouTubePreviewCardProps> = ({
   neighborTitles = [],
   selectedThumbId,
   onSelectThumbId,
+  onOpenThumbnailStudio,
 }) => {
   const [surface, setSurface] = useState<SurfaceFilter>('compare');
   const [previewTheme, setPreviewTheme] = useState<PreviewTheme>('dark');
@@ -300,7 +303,7 @@ export const YouTubePreviewCard: React.FC<YouTubePreviewCardProps> = ({
 
           <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 rounded-lg hover:bg-indigo-100 dark:hover:bg-indigo-900/60 cursor-pointer whitespace-nowrap">
             <ImagePlus className="w-3.5 h-3.5" />
-            <span>{thumbnailUrl ? 'New Thumbnail' : 'Upload Thumbnail'}</span>
+            <span>{thumbnailUrl ? 'New Upload' : 'Upload'}</span>
             <input
               type="file"
               accept="image/*"
@@ -309,6 +312,18 @@ export const YouTubePreviewCard: React.FC<YouTubePreviewCardProps> = ({
               aria-label="Upload local thumbnail image"
             />
           </label>
+
+          {onOpenThumbnailStudio && (
+            <button
+              type="button"
+              onClick={onOpenThumbnailStudio}
+              title="Open Visual Thumbnail Studio & Safe-Zone Inspector"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-violet-700 dark:text-violet-300 bg-violet-50 dark:bg-violet-950/50 border border-violet-200 dark:border-violet-800 rounded-lg hover:bg-violet-100 dark:hover:bg-violet-900/60 cursor-pointer whitespace-nowrap"
+            >
+              <Palette className="w-3.5 h-3.5" />
+              <span>Visual Studio</span>
+            </button>
+          )}
 
           {thumbnailUrl && (
             <button

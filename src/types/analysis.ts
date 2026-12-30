@@ -23,6 +23,11 @@ export interface TitleRecord {
   length: number;
   publishedAt?: string;
   views?: number;
+  impressions?: number;
+  impressionsCtr?: number;
+  averagePercentageViewed?: number;
+  durationSeconds?: number;
+  videoType?: 'shorts' | 'long-form';
 }
 
 export interface DatasetQualityReport {
@@ -432,6 +437,10 @@ export interface ThumbnailDraft {
   name: string;
   overlayText: string;
   dataUrl: string;
+  theme?: string;
+  font?: string;
+  accentColor?: string;
+  sticker?: string;
   createdAt: string;
 }
 

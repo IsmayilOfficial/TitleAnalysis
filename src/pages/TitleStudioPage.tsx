@@ -54,6 +54,7 @@ import { BatchTitleScorerCard } from '../components/studio/BatchTitleScorerCard'
 import { HookPowerAuditCard } from '../components/studio/HookPowerAuditCard';
 import { PrePublishReadinessCard } from '../components/studio/PrePublishReadinessCard';
 import { PackagingPipelineCard } from '../components/studio/PackagingPipelineCard';
+import { VisualThumbnailStudioCard } from '../components/studio/VisualThumbnailStudioCard';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { evaluatePrePublishReadiness } from '../lib/creatorMetrics';
 
@@ -77,6 +78,7 @@ interface TitleStudioPageProps {
   onUpdateScoringWeights: (weights: TitleScoringWeights) => void;
   customStopWords: string[];
   disabledDefaultStopWords: string[];
+  initialTab?: 'editor' | 'visual-lab' | 'readiness' | 'generators' | 'pipeline' | 'lab';
   onNotify: (title: string, description?: string) => void;
 }
 
@@ -100,6 +102,7 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
   onUpdateScoringWeights,
   customStopWords,
   disabledDefaultStopWords,
+  initialTab,
   onNotify,
 }) => {
   const [sortOrder, setSortOrder] = useState<'added' | 'asc' | 'desc' | 'pct' | 'score'>(
@@ -118,8 +121,14 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
     () => loadThumbnailDrafts()[0]?.id ?? null,
   );
   const [studioTab, setStudioTab] = useState<
-    'editor' | 'readiness' | 'generators' | 'pipeline' | 'lab'
-  >('editor');
+    'editor' | 'visual-lab' | 'readiness' | 'generators' | 'pipeline' | 'lab'
+  >(() => initialTab ?? 'editor');
+
+  React.useEffect(() => {
+    if (initialTab) {
+      setStudioTab(initialTab);
+    }
+  }, [initialTab]);
   const [abExperimentCount, setAbExperimentCount] = useState<number>(
     () => loadAbExperiments().length,
   );
@@ -598,6 +607,7 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
         {(
           [
             { id: 'editor', label: 'Editor & Previews' },
+            { id: 'visual-lab', label: 'Thumbnail Studio & Grid' },
             {
               id: 'readiness',
               label: draftTitle.trim()
@@ -642,6 +652,7 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
             neighborTitles={neighborTitles}
             selectedThumbId={activeThumbId}
             onSelectThumbId={setActiveThumbId}
+            onOpenThumbnailStudio={() => setStudioTab('visual-lab')}
           />
 
           {/* Similar-Title Outcome Benchmarks */}
@@ -660,6 +671,16 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
             compactControls={true}
           />
         </>
+      )}
+
+      {studioTab === 'visual-lab' && (
+        <VisualThumbnailStudioCard
+          currentTitle={draftTitle}
+          channelName={dataset.name}
+          activeThumbId={activeThumbId}
+          onSelectThumbId={setActiveThumbId}
+          onNotify={onNotify}
+        />
       )}
 
       {studioTab === 'readiness' && (

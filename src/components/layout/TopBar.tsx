@@ -12,6 +12,7 @@ import {
   User,
 } from 'lucide-react';
 import { DatasetEntry, PageId, ThemeMode } from '../../types/analysis';
+import { PWAInstallButton } from '../ui/PWAInstallButton';
 
 interface TopBarProps {
   activePage: PageId;
@@ -125,6 +126,8 @@ export const TopBar: React.FC<TopBarProps> = ({
 
       {/* Right Controls */}
       <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+        <PWAInstallButton />
+
         {onOpenTour && (
           <button
             type="button"

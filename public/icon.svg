@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="pwa-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4f46e5" />
+      <stop offset="100%" stop-color="#7c3aed" />
+    </linearGradient>
+    <linearGradient id="bar-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="100%" stop-color="#e0e7ff" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#pwa-bg)" />
+  <rect x="88" y="280" width="48" height="132" rx="14" fill="url(#bar-grad)" opacity="0.8" />
+  <rect x="160" y="200" width="48" height="212" rx="14" fill="url(#bar-grad)" opacity="0.9" />
+  <rect x="232" y="132" width="48" height="280" rx="14" fill="url(#bar-grad)" />
+  <rect x="304" y="228" width="48" height="184" rx="14" fill="url(#bar-grad)" opacity="0.9" />
+  <rect x="376" y="312" width="48" height="100" rx="14" fill="url(#bar-grad)" opacity="0.75" />
+  <circle cx="256" cy="94" r="14" fill="#38bdf8" />
+  <path d="M112 260 Q 256 120 400 290" stroke="#38bdf8" stroke-width="8" stroke-linecap="round" fill="none" />
+</svg>

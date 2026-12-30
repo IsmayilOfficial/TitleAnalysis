@@ -273,6 +273,43 @@ export function extractTitlesFromParsedCsv(
       ? options.outcomeColumnIndex
       : parsed.suggestedOutcomeColumnIndex;
 
+  // Detect YouTube Studio metrics columns
+  const lowerHeaders = parsed.headers.map((h) => h.toLowerCase());
+  const impressionsColIdx = lowerHeaders.findIndex(
+    (h, idx) =>
+      idx !== columnIndex &&
+      idx !== dateColIdx &&
+      h.includes('impression') &&
+      !h.includes('ctr') &&
+      !h.includes('click') &&
+      !h.includes('rate'),
+  );
+
+  const ctrColIdx = lowerHeaders.findIndex(
+    (h, idx) =>
+      idx !== columnIndex &&
+      idx !== dateColIdx &&
+      (h.includes('ctr') ||
+        (h.includes('click') && h.includes('rate')) ||
+        (h.includes('impression') && (h.includes('rate') || h.includes('click')))),
+  );
+
+  const retentionColIdx = lowerHeaders.findIndex(
+    (h, idx) =>
+      idx !== columnIndex &&
+      idx !== dateColIdx &&
+      (h.includes('retention') ||
+        h.includes('percentage viewed') ||
+        (h.includes('average') && h.includes('percent'))),
+  );
+
+  const durationColIdx = lowerHeaders.findIndex(
+    (h, idx) =>
+      idx !== columnIndex &&
+      idx !== dateColIdx &&
+      (h.includes('duration') || (h.includes('video') && h.includes('length'))),
+  );
+
   for (let i = 0; i < parsed.rows.length; i++) {
     const row = parsed.rows[i];
     const rawCell = row[columnIndex];
@@ -309,6 +346,51 @@ export function extractTitlesFromParsedCsv(
       }
     }
 
+    let impressions: number | undefined;
+    if (impressionsColIdx >= 0) {
+      const rawImp = (row[impressionsColIdx] ?? '').replace(/,/g, '').trim();
+      const num = Number(rawImp);
+      if (Number.isFinite(num) && num >= 0) impressions = num;
+    }
+
+    let impressionsCtr: number | undefined;
+    if (ctrColIdx >= 0) {
+      const rawCtr = (row[ctrColIdx] ?? '').replace(/[%,\s]/g, '').trim();
+      const num = Number(rawCtr);
+      if (Number.isFinite(num) && num >= 0) impressionsCtr = num;
+    }
+
+    let averagePercentageViewed: number | undefined;
+    if (retentionColIdx >= 0) {
+      const rawRet = (row[retentionColIdx] ?? '').replace(/[%,\s]/g, '').trim();
+      const num = Number(rawRet);
+      if (Number.isFinite(num) && num >= 0) averagePercentageViewed = num;
+    }
+
+    let durationSeconds: number | undefined;
+    if (durationColIdx >= 0) {
+      const rawDur = (row[durationColIdx] ?? '').trim();
+      if (rawDur) {
+        if (/^\d+(\.\d+)?$/.test(rawDur)) {
+          durationSeconds = Number(rawDur);
+        } else {
+          const parts = rawDur.split(':').map((p) => Number(p));
+          if (parts.length === 2 && parts.every((p) => Number.isFinite(p))) {
+            durationSeconds = parts[0] * 60 + parts[1];
+          } else if (parts.length === 3 && parts.every((p) => Number.isFinite(p))) {
+            durationSeconds = parts[0] * 3600 + parts[1] * 60 + parts[2];
+          }
+        }
+      }
+    }
+
+    const isShorts =
+      /#shorts?\b/i.test(trimmed) ||
+      /\b(shorts?)\b/i.test(trimmed) ||
+      (durationSeconds !== undefined && durationSeconds > 0 && durationSeconds <= 60);
+
+    const videoType: 'shorts' | 'long-form' = isShorts ? 'shorts' : 'long-form';
+
     const len = getCodePointLength(trimmed);
     records.push({
       id: records.length,
@@ -316,6 +398,11 @@ export function extractTitlesFromParsedCsv(
       length: len,
       ...(publishedAt ? { publishedAt } : {}),
       ...(views !== undefined ? { views } : {}),
+      ...(impressions !== undefined ? { impressions } : {}),
+      ...(impressionsCtr !== undefined ? { impressionsCtr } : {}),
+      ...(averagePercentageViewed !== undefined ? { averagePercentageViewed } : {}),
+      ...(durationSeconds !== undefined ? { durationSeconds } : {}),
+      videoType,
     });
     lengths.push(len);
     keptOrigRowIndices.push(i);

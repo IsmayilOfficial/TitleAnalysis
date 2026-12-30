@@ -21,6 +21,7 @@ import {
   BinDrillDownPanel,
   SelectedHistogramBin,
 } from '../components/charts/BinDrillDownPanel';
+import { PackagingAndAbCommandHub } from '../components/overview/PackagingAndAbCommandHub';
 
 interface OverviewPageProps {
   dataset: DatasetEntry;
@@ -37,6 +38,9 @@ interface OverviewPageProps {
   onTriggerCsvUpload: () => void;
   onSendTitleToStudio: (title: string) => void;
   onNavigate: (page: PageId) => void;
+  onNavigateToStudioTab?: (
+    tab: 'editor' | 'visual-lab' | 'readiness' | 'generators' | 'pipeline' | 'lab',
+  ) => void;
   onOpenTour?: () => void;
 }
 
@@ -62,6 +66,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   onTriggerCsvUpload,
   onSendTitleToStudio,
   onNavigate,
+  onNavigateToStudioTab,
   onOpenTour,
 }) => {
   const [selectedBin, setSelectedBin] = useState<SelectedHistogramBin | null>(null);
@@ -514,6 +519,19 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           </p>
         </div>
       )}
+
+      {/* Packaging & Live Experiments Command Hub */}
+      <PackagingAndAbCommandHub
+        onNavigateToStudioTab={(tab) => {
+          if (onNavigateToStudioTab) {
+            onNavigateToStudioTab(tab);
+          } else {
+            onNavigate('title-studio');
+          }
+        }}
+        onSendTitleToStudio={onSendTitleToStudio}
+        onNavigate={onNavigate}
+      />
 
       {/* Main Chart: Title Length Distribution + KDE */}
       <div>
