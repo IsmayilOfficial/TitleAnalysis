@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -14,11 +14,16 @@ import {
 } from 'lucide-react';
 import { getCodePointLength } from '../../lib/titleAnalysis';
 import { PIXEL_SURFACES, truncateByPixelWidth } from '../../lib/pixelTruncation';
+import { loadThumbnailDrafts, saveThumbnailDrafts } from '../../lib/storage';
+import { analyzeThumbnailTitleRedundancy } from '../../lib/titleHookAudit';
+import { ThumbnailDraft } from '../../types/analysis';
 
 interface YouTubePreviewCardProps {
   title: string;
   datasetMedian?: number | null;
   neighborTitles?: string[];
+  selectedThumbId?: string | null;
+  onSelectThumbId?: (id: string | null) => void;
 }
 
 type SurfaceFilter = 'all' | 'feed' | 'desktop' | 'mobile' | 'shorts' | 'search' | 'google' | 'watch';
@@ -30,12 +35,36 @@ export const YouTubePreviewCard: React.FC<YouTubePreviewCardProps> = ({
   title,
   datasetMedian,
   neighborTitles = [],
+  selectedThumbId,
+  onSelectThumbId,
 }) => {
   const [surface, setSurface] = useState<SurfaceFilter>('all');
   const [previewTheme, setPreviewTheme] = useState<PreviewTheme>('dark');
   const [channelName, setChannelName] = useState('Your Channel');
-  const [thumbnailUrl, setThumbnailUrl] = useState<string | null>(null);
-  const [thumbnailName, setThumbnailName] = useState<string>('');
+  const [savedDrafts, setSavedDrafts] = useState<ThumbnailDraft[]>(() => loadThumbnailDrafts());
+  const [uncontrolledThumbId, setUncontrolledThumbId] = useState<string | null>(null);
+  const [localThumbUrl, setLocalThumbUrl] = useState<string | null>(null);
+  const [localThumbName, setLocalThumbName] = useState<string>('');
+
+  useEffect(() => {
+    const sync = () => setSavedDrafts(loadThumbnailDrafts());
+    window.addEventListener('ta-thumbnails-updated', sync);
+    return () => window.removeEventListener('ta-thumbnails-updated', sync);
+  }, []);
+
+  const activeThumbId = selectedThumbId !== undefined ? selectedThumbId : uncontrolledThumbId;
+  const setActiveThumbId = (id: string | null) => {
+    if (onSelectThumbId) onSelectThumbId(id);
+    else setUncontrolledThumbId(id);
+  };
+
+  const activeSavedThumb = useMemo(
+    () => savedDrafts.find((d) => d.id === activeThumbId) ?? null,
+    [savedDrafts, activeThumbId],
+  );
+
+  const thumbnailUrl = activeSavedThumb?.dataUrl ?? localThumbUrl;
+  const thumbnailName = activeSavedThumb?.name ?? localThumbName;
 
   const handleThumbnailUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -44,8 +73,19 @@ export const YouTubePreviewCard: React.FC<YouTubePreviewCardProps> = ({
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
-        setThumbnailUrl(reader.result);
-        setThumbnailName(file.name);
+        const created: ThumbnailDraft = {
+          id: `thumb-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          name: file.name.replace(/\.[^.]+$/, '').slice(0, 32) || 'Uploaded Thumbnail',
+          overlayText: '',
+          dataUrl: reader.result,
+          createdAt: new Date().toISOString(),
+        };
+        const updated = [created, ...loadThumbnailDrafts()].slice(0, 12);
+        saveThumbnailDrafts(updated);
+        setSavedDrafts(updated);
+        setActiveThumbId(created.id);
+        setLocalThumbUrl(reader.result);
+        setLocalThumbName(file.name);
       }
     };
     reader.readAsDataURL(file);
@@ -235,13 +275,36 @@ export const YouTubePreviewCard: React.FC<YouTubePreviewCardProps> = ({
               value={channelName}
               maxLength={40}
               onChange={(e) => setChannelName(e.target.value)}
-              className="w-36 px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+              className="w-32 px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
             />
           </label>
 
+          {savedDrafts.length > 0 && (
+            <select
+              aria-label="Select saved thumbnail draft"
+              value={activeThumbId ?? ''}
+              onChange={(e) => {
+                const nextId = e.target.value || null;
+                setActiveThumbId(nextId);
+                if (!nextId) {
+                  setLocalThumbUrl(null);
+                  setLocalThumbName('');
+                }
+              }}
+              className="max-w-[160px] px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-200 cursor-pointer"
+            >
+              <option value="">No saved thumbnail</option>
+              {savedDrafts.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                </option>
+              ))}
+            </select>
+          )}
+
           <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 rounded-lg hover:bg-indigo-100 dark:hover:bg-indigo-900/60 cursor-pointer whitespace-nowrap">
             <ImagePlus className="w-3.5 h-3.5" />
-            <span>{thumbnailUrl ? 'Change Thumbnail' : 'Upload Thumbnail'}</span>
+            <span>{thumbnailUrl ? 'New Thumbnail' : 'Upload Thumbnail'}</span>
             <input
               type="file"
               accept="image/*"
@@ -255,10 +318,11 @@ export const YouTubePreviewCard: React.FC<YouTubePreviewCardProps> = ({
             <button
               type="button"
               onClick={() => {
-                setThumbnailUrl(null);
-                setThumbnailName('');
+                setActiveThumbId(null);
+                setLocalThumbUrl(null);
+                setLocalThumbName('');
               }}
-              title={thumbnailName ? `Remove ${thumbnailName}` : 'Remove thumbnail'}
+              title={thumbnailName ? `Clear ${thumbnailName}` : 'Clear thumbnail'}
               className="inline-flex items-center gap-1 px-2 py-1.5 text-xs text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
@@ -267,6 +331,30 @@ export const YouTubePreviewCard: React.FC<YouTubePreviewCardProps> = ({
           )}
         </div>
       </div>
+
+      {activeSavedThumb?.overlayText && trimmed && (
+        (() => {
+          const check = analyzeThumbnailTitleRedundancy(trimmed, activeSavedThumb.overlayText);
+          return (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 px-3.5 py-2 text-xs">
+              <span className="text-slate-700 dark:text-slate-300">
+                Thumbnail overlay <strong className="font-mono">&ldquo;{activeSavedThumb.overlayText}&rdquo;</strong> vs. Title:
+              </span>
+              <span
+                className={`font-mono font-medium ${
+                  check.verdict === 'high-redundancy'
+                    ? 'text-rose-600 dark:text-rose-400'
+                    : check.verdict === 'moderate-overlap'
+                      ? 'text-amber-600 dark:text-amber-400'
+                      : 'text-emerald-600 dark:text-emerald-400'
+                }`}
+              >
+                {check.overlapPct.toFixed(0)}% overlap · {check.verdictLabel}
+              </span>
+            </div>
+          );
+        })()
+      )}
 
       {/* Live Safe-Zone Character Bar */}
       {!isPlaceholder && (

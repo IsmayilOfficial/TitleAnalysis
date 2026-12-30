@@ -219,8 +219,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               Save all custom datasets ({customDatasetCount}), Title Studio variations (
               {variationCount}), saved collections ({collectionCount}), history ({historyCount}),
-              stop words, scoring weights, and preferences into a single portable JSON file. Zero
-              login or cloud account required.
+              metric snapshots, A/B experiment logs, brand voice rules, filter presets, thumbnail
+              drafts, stop words, scoring weights, and preferences into a single portable JSON file.
             </p>
           </div>
 

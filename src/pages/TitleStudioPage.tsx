@@ -29,12 +29,13 @@ import { analyzeSingleTitle } from '../lib/titleAnalysis';
 import { analyzeKeywordIntelligence } from '../lib/keywordIntelligence';
 import { analyzeReadability, scoreTitleWithConfig } from '../lib/titleScoring';
 import { findSimilarChannelTitles } from '../lib/titleSimilarity';
+import { analyzeHookArchetypes } from '../lib/contentIntelligence';
 import {
   exportCollectionsCsv,
   exportCollectionsMarkdown,
   exportScoredVariationsCsv,
 } from '../lib/exportUtils';
-import { DEFAULT_SCORING_WEIGHTS } from '../lib/storage';
+import { DEFAULT_SCORING_WEIGHTS, loadThumbnailDrafts } from '../lib/storage';
 import { HistogramChart } from '../components/charts/HistogramChart';
 import { YouTubePreviewCard } from '../components/studio/YouTubePreviewCard';
 import { OutcomeBenchmarkCard } from '../components/studio/OutcomeBenchmarkCard';
@@ -44,6 +45,7 @@ import { TitleFixChecklist } from '../components/studio/TitleFixChecklist';
 import { AbPreviewCard } from '../components/studio/AbPreviewCard';
 import { AbExperimentTrackerCard } from '../components/studio/AbExperimentTrackerCard';
 import { BatchTitleScorerCard } from '../components/studio/BatchTitleScorerCard';
+import { HookPowerAuditCard } from '../components/studio/HookPowerAuditCard';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 
 interface TitleStudioPageProps {
@@ -103,6 +105,9 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
     collections[0]?.id ?? '',
   );
   const [newCollectionName, setNewCollectionName] = useState('');
+  const [activeThumbId, setActiveThumbId] = useState<string | null>(
+    () => loadThumbnailDrafts()[0]?.id ?? null,
+  );
 
   const analysis = useMemo(
     () => analyzeSingleTitle(draftTitle, stats),
@@ -141,6 +146,21 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
   );
 
   const hasHighOverlap = similarMatches.some((m) => m.similarityPct >= 50);
+
+  const outcomeLabel = dataset.quality.outcomeColumn || 'views';
+  const hookArchetypes = useMemo(
+    () => analyzeHookArchetypes(dataset.records, outcomeLabel),
+    [dataset.records, outcomeLabel],
+  );
+
+  const neighborTitles = useMemo(
+    () =>
+      dataset.records
+        .filter((r) => r.title.trim().toLowerCase() !== draftTitle.trim().toLowerCase())
+        .slice(0, 5)
+        .map((r) => r.title),
+    [dataset.records, draftTitle],
+  );
 
   const totalCollectionTitles = useMemo(
     () => collections.reduce((sum, c) => sum + c.titles.length, 0),
@@ -524,10 +544,18 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
       <YouTubePreviewCard
         title={draftTitle}
         datasetMedian={stats?.median ?? null}
-        neighborTitles={dataset.records
-          .filter((r) => r.title.trim().toLowerCase() !== draftTitle.trim().toLowerCase())
-          .slice(0, 5)
-          .map((r) => r.title)}
+        neighborTitles={neighborTitles}
+        selectedThumbId={activeThumbId}
+        onSelectThumbId={setActiveThumbId}
+      />
+
+      {/* Hook & Power-Word Audit + Thumbnail Text Redundancy & Drafts */}
+      <HookPowerAuditCard
+        draftTitle={draftTitle}
+        datasetHooks={hookArchetypes.archetypes}
+        activeThumbId={activeThumbId}
+        onSelectThumbId={setActiveThumbId}
+        onNotify={onNotify}
       />
 
       {/* Similar-Title Outcome Benchmarks */}
@@ -859,6 +887,7 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
             readability: x.readability,
             score: x.score,
           }))}
+          neighborTitles={neighborTitles}
           onLoadDraft={(title) => {
             onDraftTitleChange(title);
             onNotify('Loaded draft into editor');

@@ -1,10 +1,14 @@
-import React, { useMemo, useState } from 'react';
-import { Monitor, Smartphone, Trophy, Tv2 } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { LayoutGrid, Monitor, Smartphone, Trophy, Tv2 } from 'lucide-react';
 import {
   ReadabilityAnalysis,
   SingleTitleAnalysis,
+  ThumbnailDraft,
   TitleScoreBreakdown,
 } from '../../types/analysis';
+import { loadThumbnailDrafts } from '../../lib/storage';
+import { analyzeThumbnailTitleRedundancy } from '../../lib/titleHookAudit';
+import { PIXEL_SURFACES, truncateByPixelWidth } from '../../lib/pixelTruncation';
 
 export interface AnalyzedVariationItem {
   id: string;
@@ -17,16 +21,33 @@ export interface AnalyzedVariationItem {
 interface AbPreviewCardProps {
   items: AnalyzedVariationItem[];
   onLoadDraft: (title: string) => void;
+  neighborTitles?: string[];
 }
 
 export const AbPreviewCard: React.FC<AbPreviewCardProps> = ({
   items,
   onLoadDraft,
+  neighborTitles = [],
 }) => {
   const [idA, setIdA] = useState<string>(() => items[0]?.id ?? '');
   const [idB, setIdB] = useState<string>(() => items[1]?.id ?? items[0]?.id ?? '');
   const [device, setDevice] = useState<'desktop' | 'mobile'>('desktop');
+  const [layoutMode, setLayoutMode] = useState<'cards' | 'feed'>('cards');
   const [previewTheme, setPreviewTheme] = useState<'dark' | 'light'>('dark');
+  const [thumbnails, setThumbnails] = useState<ThumbnailDraft[]>(() => loadThumbnailDrafts());
+  const [thumbIdA, setThumbIdA] = useState<string>(() => loadThumbnailDrafts()[0]?.id ?? '');
+  const [thumbIdB, setThumbIdB] = useState<string>(
+    () => loadThumbnailDrafts()[1]?.id ?? loadThumbnailDrafts()[0]?.id ?? '',
+  );
+
+  useEffect(() => {
+    const sync = () => {
+      const latest = loadThumbnailDrafts();
+      setThumbnails(latest);
+    };
+    window.addEventListener('ta-thumbnails-updated', sync);
+    return () => window.removeEventListener('ta-thumbnails-updated', sync);
+  }, []);
 
   const resolvedA = useMemo(
     () => items.find((item) => item.id === idA) ?? items[0] ?? null,
@@ -40,6 +61,23 @@ export const AbPreviewCard: React.FC<AbPreviewCardProps> = ({
       null,
     [items, idB, resolvedA],
   );
+
+  const thumbA = useMemo(
+    () => thumbnails.find((t) => t.id === thumbIdA) ?? null,
+    [thumbnails, thumbIdA],
+  );
+  const thumbB = useMemo(
+    () => thumbnails.find((t) => t.id === thumbIdB) ?? null,
+    [thumbnails, thumbIdB],
+  );
+
+  const feedNeighbors = useMemo(() => {
+    const clean = neighborTitles.filter(Boolean).slice(0, 3);
+    while (clean.length < 3) {
+      clean.push(`Neighbor Feed Video #${clean.length + 1}`);
+    }
+    return clean;
+  }, [neighborTitles]);
 
   if (items.length < 2 || !resolvedA || !resolvedB) {
     return null;
@@ -65,20 +103,125 @@ export const AbPreviewCard: React.FC<AbPreviewCardProps> = ({
       : 'from-slate-200 via-indigo-100 to-slate-100 border-slate-200';
 
   const softLimit = device === 'mobile' ? 50 : 60;
+  const pixelSpec =
+    PIXEL_SURFACES.find((s) => s.id === (device === 'mobile' ? 'mobile' : 'desktop')) ??
+    PIXEL_SURFACES[0];
+
+  const renderDraftCardInner = (
+    item: AnalyzedVariationItem,
+    thumb: ThumbnailDraft | null,
+    badgeLabel?: string,
+  ) => {
+    const trunc = truncateByPixelWidth(item.title, pixelSpec);
+    return (
+      <div className={badgeLabel ? 'rounded-xl p-2 ring-2 ring-indigo-500/80 bg-indigo-500/5' : ''}>
+        <div
+          className={`aspect-video w-full rounded-lg bg-gradient-to-br border relative overflow-hidden flex items-center justify-center ${thumbBgClass}`}
+        >
+          {thumb ? (
+            <img src={thumb.dataUrl} alt={thumb.name} className="w-full h-full object-cover" />
+          ) : (
+            <Tv2 className={`w-6 h-6 opacity-40 ${metaTextClass}`} />
+          )}
+          {badgeLabel && (
+            <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[9px] font-semibold uppercase tracking-wide">
+              {badgeLabel}
+            </span>
+          )}
+          <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/80 text-white text-[10px] font-mono">
+            16:9
+          </span>
+        </div>
+        <div className="mt-2.5 flex items-start gap-2.5">
+          <div className="w-8 h-8 rounded-full bg-indigo-600 text-white text-[10px] font-semibold flex items-center justify-center shrink-0">
+            YC
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="text-[13px] font-semibold leading-[18px] break-words">
+              {trunc.previewText}
+            </div>
+            <p className={`text-[11px] mt-1 ${metaTextClass}`}>
+              Draft preview · {device === 'mobile' ? 'Mobile' : 'Desktop'}
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  const renderNeighborCard = (neighborTitle: string, slot: number) => {
+    const trunc = truncateByPixelWidth(neighborTitle, pixelSpec);
+    return (
+      <div key={slot} className="rounded-xl p-2 opacity-65">
+        <div
+          className={`aspect-video w-full rounded-lg border flex items-center justify-center ${
+            previewTheme === 'dark'
+              ? 'bg-neutral-800 border-white/5'
+              : 'bg-slate-200 border-slate-300/60'
+          }`}
+        >
+          <Tv2 className={`w-5 h-5 opacity-35 ${metaTextClass}`} />
+        </div>
+        <div className="mt-2 flex items-start gap-2">
+          <div
+            className={`w-7 h-7 rounded-full shrink-0 flex items-center justify-center text-[10px] font-semibold ${
+              previewTheme === 'dark'
+                ? 'bg-neutral-700 text-neutral-300'
+                : 'bg-slate-300 text-slate-700'
+            }`}
+          >
+            N{slot + 1}
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="text-[12px] font-medium leading-[16px] break-words">
+              {trunc.previewText}
+            </div>
+            <p className={`text-[10px] mt-0.5 ${metaTextClass}`}>Feed neighbor</p>
+          </div>
+        </div>
+      </div>
+    );
+  };
 
   return (
     <section className="surface-card rounded-xl p-6 space-y-5">
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800/80">
         <div>
           <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-            Side-by-Side A/B Preview
+            Side-by-Side A/B Feed Comparison
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Compare two variations visually as they would appear in a YouTube feed.
+            Compare two title and thumbnail pairings side by side or inside a crowded YouTube feed grid.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-slate-900 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setLayoutMode('cards')}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-medium cursor-pointer ${
+                layoutMode === 'cards'
+                  ? 'bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              Cards Only
+            </button>
+            <button
+              type="button"
+              onClick={() => setLayoutMode('feed')}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-medium cursor-pointer ${
+                layoutMode === 'feed'
+                  ? 'bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              <LayoutGrid className="w-3 h-3" />
+              Feed Grid
+            </button>
+          </div>
+
           <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-slate-900 text-[11px]">
             <button
               type="button"
@@ -125,48 +268,89 @@ export const AbPreviewCard: React.FC<AbPreviewCardProps> = ({
         </div>
       </div>
 
-      {/* Draft Selectors */}
+      {/* Draft + Thumbnail Selectors */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <label className="text-xs block">
-          <span className="font-medium text-slate-600 dark:text-slate-400">Draft A</span>
-          <select
-            value={resolvedA.id}
-            onChange={(e) => setIdA(e.target.value)}
-            className="mt-1 w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 cursor-pointer"
-          >
-            {items.map((item) => (
-              <option key={item.id} value={item.id}>
-                [{item.score.overallScore}/100] {item.title}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="space-y-2">
+          <label className="text-xs block">
+            <span className="font-medium text-slate-600 dark:text-slate-400">Draft A Title</span>
+            <select
+              value={resolvedA.id}
+              onChange={(e) => setIdA(e.target.value)}
+              className="mt-1 w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 cursor-pointer"
+            >
+              {items.map((item) => (
+                <option key={item.id} value={item.id}>
+                  [{item.score.overallScore}/100] {item.title}
+                </option>
+              ))}
+            </select>
+          </label>
+          {thumbnails.length > 0 && (
+            <label className="text-xs block">
+              <span className="font-medium text-slate-600 dark:text-slate-400">Thumbnail A</span>
+              <select
+                value={thumbIdA}
+                onChange={(e) => setThumbIdA(e.target.value)}
+                className="mt-1 w-full px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 cursor-pointer"
+              >
+                <option value="">Placeholder Thumbnail</option>
+                {thumbnails.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}{t.overlayText ? ` ("${t.overlayText}")` : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
 
-        <label className="text-xs block">
-          <span className="font-medium text-slate-600 dark:text-slate-400">Draft B</span>
-          <select
-            value={resolvedB.id}
-            onChange={(e) => setIdB(e.target.value)}
-            className="mt-1 w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 cursor-pointer"
-          >
-            {items.map((item) => (
-              <option key={item.id} value={item.id}>
-                [{item.score.overallScore}/100] {item.title}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="space-y-2">
+          <label className="text-xs block">
+            <span className="font-medium text-slate-600 dark:text-slate-400">Draft B Title</span>
+            <select
+              value={resolvedB.id}
+              onChange={(e) => setIdB(e.target.value)}
+              className="mt-1 w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 cursor-pointer"
+            >
+              {items.map((item) => (
+                <option key={item.id} value={item.id}>
+                  [{item.score.overallScore}/100] {item.title}
+                </option>
+              ))}
+            </select>
+          </label>
+          {thumbnails.length > 0 && (
+            <label className="text-xs block">
+              <span className="font-medium text-slate-600 dark:text-slate-400">Thumbnail B</span>
+              <select
+                value={thumbIdB}
+                onChange={(e) => setThumbIdB(e.target.value)}
+                className="mt-1 w-full px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 cursor-pointer"
+              >
+                <option value="">Placeholder Thumbnail</option>
+                {thumbnails.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}{t.overlayText ? ` ("${t.overlayText}")` : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
       </div>
 
-      {/* Two YouTube Feed Cards Side by Side */}
+      {/* Two YouTube Feed Cards or Side-by-Side Feed Grids */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
         {(
           [
-            { key: 'A', item: resolvedA, leads: scoreDiff > 0 },
-            { key: 'B', item: resolvedB, leads: scoreDiff < 0 },
+            { key: 'A', item: resolvedA, leads: scoreDiff > 0, thumb: thumbA },
+            { key: 'B', item: resolvedB, leads: scoreDiff < 0, thumb: thumbB },
           ] as const
-        ).map(({ key, item, leads }) => {
+        ).map(({ key, item, leads, thumb }) => {
           const overflows = item.analysis.charCount > softLimit;
+          const redundancy = thumb?.overlayText
+            ? analyzeThumbnailTitleRedundancy(item.title, thumb.overlayText)
+            : null;
           return (
             <div
               key={key}
@@ -196,29 +380,22 @@ export const AbPreviewCard: React.FC<AbPreviewCardProps> = ({
               </div>
 
               <div className={`rounded-xl border p-3.5 ${frameClass}`}>
-                <div className={`${device === 'mobile' ? 'max-w-[290px]' : 'max-w-[330px]'} mx-auto`}>
+                {layoutMode === 'cards' ? (
+                  <div className={`${device === 'mobile' ? 'max-w-[290px]' : 'max-w-[330px]'} mx-auto`}>
+                    {renderDraftCardInner(item, thumb)}
+                  </div>
+                ) : (
                   <div
-                    className={`aspect-video w-full rounded-lg bg-gradient-to-br border relative flex items-center justify-center ${thumbBgClass}`}
+                    className={`grid gap-3 ${
+                      device === 'mobile' ? 'grid-cols-1 max-w-[290px] mx-auto' : 'grid-cols-2'
+                    }`}
                   >
-                    <Tv2 className={`w-6 h-6 opacity-40 ${metaTextClass}`} />
-                    <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/80 text-white text-[10px] font-mono">
-                      16:9
-                    </span>
+                    {renderNeighborCard(feedNeighbors[0], 0)}
+                    {renderDraftCardInner(item, thumb, `Variant ${key}`)}
+                    {renderNeighborCard(feedNeighbors[1], 1)}
+                    {renderNeighborCard(feedNeighbors[2], 2)}
                   </div>
-                  <div className="mt-2.5 flex items-start gap-2.5">
-                    <div className="w-8 h-8 rounded-full bg-indigo-600 text-white text-[10px] font-semibold flex items-center justify-center shrink-0">
-                      YC
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="text-[14px] font-semibold leading-[19px] line-clamp-2 break-words">
-                        {item.title}
-                      </div>
-                      <p className={`text-[11px] mt-1 ${metaTextClass}`}>
-                        Draft preview · {device === 'mobile' ? 'Mobile' : 'Desktop'}
-                      </p>
-                    </div>
-                  </div>
-                </div>
+                )}
               </div>
 
               <div className="grid grid-cols-4 gap-2 text-center text-[11px] font-mono tabular-nums">
@@ -247,11 +424,23 @@ export const AbPreviewCard: React.FC<AbPreviewCardProps> = ({
                   </div>
                 </div>
                 <div className="rounded-lg bg-white dark:bg-[#0d1324] border border-slate-200/80 dark:border-slate-800 py-1.5">
-                  <div className="font-sans text-[10px] text-slate-500">Pct.</div>
-                  <div className="font-bold text-indigo-600 dark:text-indigo-400">
-                    {item.analysis.percentileRank !== null
-                      ? `${item.analysis.percentileRank.toFixed(0)}%`
-                      : '—'}
+                  <div className="font-sans text-[10px] text-slate-500">
+                    {redundancy ? 'Overlap' : 'Pct.'}
+                  </div>
+                  <div
+                    className={`font-bold ${
+                      redundancy
+                        ? redundancy.verdict === 'high-redundancy'
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-indigo-600 dark:text-indigo-400'
+                    }`}
+                  >
+                    {redundancy
+                      ? `${redundancy.overlapPct.toFixed(0)}%`
+                      : item.analysis.percentileRank !== null
+                        ? `${item.analysis.percentileRank.toFixed(0)}%`
+                        : '—'}
                   </div>
                 </div>
               </div>

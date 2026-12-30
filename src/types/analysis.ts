@@ -409,3 +409,11 @@ export interface MetricSnapshotEntry {
   medianOutcome?: number;
   meanOutcome?: number;
 }
+
+export interface ThumbnailDraft {
+  id: string;
+  name: string;
+  overlayText: string;
+  dataUrl: string;
+  createdAt: string;
+}

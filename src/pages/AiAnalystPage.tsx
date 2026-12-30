@@ -29,7 +29,12 @@ import { computeFullStats } from '../lib/titleAnalysis';
 import { compareTwoSamples } from '../lib/twoSampleTests';
 import { exportAnalystChatMarkdown } from '../lib/exportUtils';
 import { buildOfflineAnalystBriefing } from '../lib/offlineAnalyst';
-import { loadAnalystHistory, saveAnalystHistory } from '../lib/storage';
+import { loadAnalystHistory, loadMetricSnapshots, saveAnalystHistory } from '../lib/storage';
+import {
+  analyzeHookArchetypes,
+  clusterTitlesIntoPillars,
+} from '../lib/contentIntelligence';
+import { computeSnapshot30DayProjection } from '../lib/snapshotProjection';
 import {
   computeBootstrapCIs,
   computeNormalityAndQqPlot,
@@ -67,6 +72,13 @@ export const AiAnalystPage: React.FC<AiAnalystPageProps> = ({
   const [serviceStatus, setServiceStatus] = useState<'checking' | 'available' | 'unconfigured'>(
     'checking',
   );
+  const [snapshots, setSnapshots] = useState(() => loadMetricSnapshots());
+
+  useEffect(() => {
+    const syncSnapshots = () => setSnapshots(loadMetricSnapshots());
+    window.addEventListener('ta-snapshots-updated', syncSnapshots);
+    return () => window.removeEventListener('ta-snapshots-updated', syncSnapshots);
+  }, []);
 
   useEffect(() => {
     setMessages(loadAnalystHistory(dataset.id));
@@ -156,6 +168,36 @@ export const AiAnalystPage: React.FC<AiAnalystPageProps> = ({
         : null,
     [dataset.records, dataset.quality.outcomeColumn, outcomeCorrelation.hasOutcomes],
   );
+
+  const contentPillars = useMemo(
+    () =>
+      dataset.records.length > 0
+        ? clusterTitlesIntoPillars(
+            dataset.records,
+            dataset.quality.outcomeColumn || 'views',
+            customStopWords,
+            disabledDefaultStopWords,
+          )
+        : null,
+    [dataset.records, dataset.quality.outcomeColumn, customStopWords, disabledDefaultStopWords],
+  );
+
+  const hookArchetypes = useMemo(
+    () =>
+      dataset.records.length > 0
+        ? analyzeHookArchetypes(
+            dataset.records,
+            dataset.quality.outcomeColumn || 'views',
+          )
+        : null,
+    [dataset.records, dataset.quality.outcomeColumn],
+  );
+
+  const snapshotProjection = useMemo(() => {
+    const forActive = snapshots.filter((s) => s.datasetId === dataset.id);
+    const scopeId = forActive.length >= 2 ? dataset.id : 'all';
+    return computeSnapshot30DayProjection(snapshots, { datasetId: scopeId });
+  }, [snapshots, dataset.id]);
 
   const compareContext = useMemo(() => {
     if (!selectedCompareDataset || !stats) return null;
@@ -445,6 +487,62 @@ export const AiAnalystPage: React.FC<AiAnalystPageProps> = ({
               })),
             }
           : undefined,
+      pillarsSummary:
+        contentPillars && contentPillars.pillars.length > 0
+          ? {
+              clusteredCount: contentPillars.clusteredCount,
+              totalTitles: contentPillars.totalTitles,
+              pillars: contentPillars.pillars.slice(0, 6).map((p) => ({
+                label: p.label,
+                count: p.count,
+                sharePct: Number(p.sharePct.toFixed(1)),
+                meanLength: Number(p.meanLength.toFixed(1)),
+                medianOutcome:
+                  p.medianOutcome !== null ? Number(p.medianOutcome.toFixed(1)) : null,
+              })),
+            }
+          : undefined,
+      hooksSummary:
+        hookArchetypes && hookArchetypes.archetypes.length > 0
+          ? {
+              outcomeLabel: hookArchetypes.outcomeLabel,
+              archetypes: hookArchetypes.archetypes.map((a) => ({
+                label: a.label,
+                count: a.count,
+                sharePct: Number(a.sharePct.toFixed(1)),
+                meanLength: Number(a.meanLength.toFixed(1)),
+                medianOutcome:
+                  a.medianOutcome !== null ? Number(a.medianOutcome.toFixed(1)) : null,
+                liftVsRestPct:
+                  a.liftVsRestPct !== null ? Number(a.liftVsRestPct.toFixed(1)) : null,
+              })),
+            }
+          : undefined,
+      projectionSummary: snapshotProjection.hasEnoughForProjection
+        ? {
+            snapshotCount: snapshotProjection.totalSnapshotsConsidered,
+            spanDays: Number(snapshotProjection.spanDays.toFixed(1)),
+            sameDayWarning: snapshotProjection.sameDayWarning,
+            lengthMetricLabel: snapshotProjection.lengthSeries?.metricLabel,
+            latestLength: snapshotProjection.lengthSeries
+              ? Number(snapshotProjection.lengthSeries.latestValue.toFixed(2))
+              : undefined,
+            projectedDay30Length: snapshotProjection.lengthSeries
+              ? Number(snapshotProjection.lengthSeries.projectedDay30Value.toFixed(2))
+              : undefined,
+            projectedDelta30Chars: snapshotProjection.lengthSeries
+              ? Number(snapshotProjection.lengthSeries.projectedDelta30.toFixed(2))
+              : undefined,
+            outcomeMetricLabel: snapshotProjection.outcomeSeries?.metricLabel,
+            latestOutcome: snapshotProjection.outcomeSeries
+              ? Number(snapshotProjection.outcomeSeries.latestValue.toFixed(1))
+              : undefined,
+            projectedDay30Outcome: snapshotProjection.outcomeSeries
+              ? Number(snapshotProjection.outcomeSeries.projectedDay30Value.toFixed(1))
+              : undefined,
+            summaryText: snapshotProjection.summaryText,
+          }
+        : undefined,
       comparisonDataset: compareContext ?? undefined,
     };
   }, [
@@ -459,6 +557,9 @@ export const AiAnalystPage: React.FC<AiAnalystPageProps> = ({
     normality,
     bootstrapCis,
     regression,
+    contentPillars,
+    hookArchetypes,
+    snapshotProjection,
     compareContext,
   ]);
 

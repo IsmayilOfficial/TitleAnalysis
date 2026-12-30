@@ -1,13 +1,17 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Download,
+  Eye,
   FileCode2,
   FileDown,
   FileSpreadsheet,
   GitCompare,
+  Globe,
   Hash,
   Printer,
+  Search,
   SlidersHorizontal,
+  X,
 } from 'lucide-react';
 import {
   DatasetEntry,
@@ -21,7 +25,7 @@ import {
   computeHistogram,
 } from '../lib/titleAnalysis';
 import { analyzeKeywordIntelligence } from '../lib/keywordIntelligence';
-import { analyzeOutcomeCorrelation } from '../lib/outcomeCorrelation';
+import { analyzeOutcomeCorrelation, formatOutcomeCompact } from '../lib/outcomeCorrelation';
 import { analyzePublishingHeatmap, analyzeTrends } from '../lib/trendAnalysis';
 import {
   computeBootstrapCIs,
@@ -35,7 +39,12 @@ import {
   computeFeatureCorrelationMatrix,
   computeOutcomePareto,
 } from '../lib/cohortAnalysis';
-import { loadAbExperiments } from '../lib/storage';
+import {
+  analyzeHookArchetypes,
+  clusterTitlesIntoPillars,
+} from '../lib/contentIntelligence';
+import { computeSnapshot30DayProjection } from '../lib/snapshotProjection';
+import { loadAbExperiments, loadMetricSnapshots } from '../lib/storage';
 import { analyzeReadability, scoreTitleWithConfig } from '../lib/titleScoring';
 import {
   exportHistogramBinsCsv,
@@ -53,6 +62,7 @@ import {
   PdfSectionOptions,
   exportStatisticalPdfReport,
 } from '../lib/pdfReport';
+import { exportInteractiveHtmlReport } from '../lib/htmlReport';
 import { HistogramChart } from '../components/charts/HistogramChart';
 
 interface ReportsPageProps {
@@ -133,6 +143,18 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
     () => ({ ...DEFAULT_PDF_SECTIONS }),
   );
   const [showPdfOptions, setShowPdfOptions] = useState(true);
+  const [interactiveOpen, setInteractiveOpen] = useState(false);
+  const [interactiveTab, setInteractiveTab] = useState<
+    'all' | 'stats' | 'strategy' | 'hooks' | 'projection'
+  >('all');
+  const [interactiveSearch, setInteractiveSearch] = useState('');
+  const [snapshots, setSnapshots] = useState(() => loadMetricSnapshots());
+
+  useEffect(() => {
+    const syncSnapshots = () => setSnapshots(loadMetricSnapshots());
+    window.addEventListener('ta-snapshots-updated', syncSnapshots);
+    return () => window.removeEventListener('ta-snapshots-updated', syncSnapshots);
+  }, []);
 
   const outcomeCorrelation = useMemo(
     () =>
@@ -224,6 +246,33 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
   );
 
   const abExperiments = useMemo(() => loadAbExperiments(), []);
+
+  const contentPillars = useMemo(
+    () =>
+      dataset.records.length > 0
+        ? clusterTitlesIntoPillars(
+            dataset.records,
+            outcomeLabel,
+            customStopWords,
+            disabledDefaultStopWords,
+          )
+        : null,
+    [dataset.records, outcomeLabel, customStopWords, disabledDefaultStopWords],
+  );
+
+  const hookArchetypes = useMemo(
+    () =>
+      dataset.records.length > 0
+        ? analyzeHookArchetypes(dataset.records, outcomeLabel)
+        : null,
+    [dataset.records, outcomeLabel],
+  );
+
+  const snapshotProjection = useMemo(() => {
+    const forActive = snapshots.filter((s) => s.datasetId === dataset.id);
+    const scopeId = forActive.length >= 2 ? dataset.id : 'all';
+    return computeSnapshot30DayProjection(snapshots, { datasetId: scopeId });
+  }, [snapshots, dataset.id]);
 
   const generatedTimestamp = useMemo(() => new Date().toLocaleString(), []);
 
@@ -366,6 +415,24 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       available: abExperiments.length > 0,
       hint: 'No A/B experiments logged',
     },
+    {
+      key: 'contentPillars',
+      label: 'Content Pillars Table',
+      available: Boolean(contentPillars && contentPillars.pillars.length > 0),
+      hint: 'Requires text records',
+    },
+    {
+      key: 'hookArchetypes',
+      label: 'Hook Archetypes Table',
+      available: Boolean(hookArchetypes && hookArchetypes.archetypes.length > 0),
+      hint: 'Requires text records',
+    },
+    {
+      key: 'snapshotProjectionChart',
+      label: '30d Snapshot Projection PNG',
+      available: snapshotProjection.hasEnoughForProjection,
+      hint: 'Requires 2+ saved metric snapshots',
+    },
   ];
 
   const enabledSectionCount = pdfSectionDefs.filter(
@@ -426,6 +493,9 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                   correlationMatrix,
                   cohortComparison,
                   abExperiments,
+                  contentPillars,
+                  hookArchetypes,
+                  snapshotProjection,
                   scoredVariations,
                   comparisonEntries,
                   sections: pdfSections,
@@ -441,13 +511,45 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
             <button
               type="button"
               onClick={() => {
+                const filename = exportInteractiveHtmlReport({
+                  dataset,
+                  stats,
+                  bins,
+                  keywordIntel,
+                  outcomeCorrelation,
+                  contentPillars,
+                  hookArchetypes,
+                  snapshotProjection,
+                  abExperiments,
+                  scoredVariations,
+                });
+                onNotify('Exported Interactive HTML Report', filename);
+              }}
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Globe className="w-3.5 h-3.5" />
+              Export Interactive HTML
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setInteractiveOpen(true)}
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Eye className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+              Interactive View
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
                 const filename = exportSummaryAndPercentilesCsv(dataset, stats);
                 onNotify('Exported Stats & Percentiles CSV', filename);
               }}
               className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
             >
               <FileSpreadsheet className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-              Export Stats &amp; Percentiles CSV
+              Stats &amp; Percentiles CSV
             </button>
 
             <button
@@ -505,6 +607,9 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                       cohortComparisonChart: false,
                       datasetNotesAndTags: false,
                       abExperimentLog: false,
+                      contentPillars: false,
+                      hookArchetypes: false,
+                      snapshotProjectionChart: false,
                     })
                   }
                   className="text-slate-600 dark:text-slate-400 hover:underline cursor-pointer"
@@ -969,6 +1074,337 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
           </div>
         )}
       </article>
+
+      {/* In-App Interactive Report Viewer Modal */}
+      {interactiveOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4 no-print"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Interactive Report Viewer"
+        >
+          <div className="bg-white dark:bg-[#0d1324] border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-5xl max-h-[88vh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-b border-slate-200 dark:border-slate-800">
+              <div>
+                <p className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
+                  Interactive Report Viewer · {dataset.name}
+                </p>
+                <h2 className="text-base font-bold text-slate-900 dark:text-slate-50">
+                  Filterable Executive &amp; Strategy Brief
+                </h2>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const filename = exportInteractiveHtmlReport({
+                      dataset,
+                      stats,
+                      bins,
+                      keywordIntel,
+                      outcomeCorrelation,
+                      contentPillars,
+                      hookArchetypes,
+                      snapshotProjection,
+                      abExperiments,
+                      scoredVariations,
+                    });
+                    onNotify('Exported Interactive HTML Report', filename);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg cursor-pointer"
+                >
+                  <Globe className="w-3.5 h-3.5" />
+                  Download .HTML
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInteractiveOpen(false)}
+                  aria-label="Close Interactive Report Viewer"
+                  className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 px-6 py-3 bg-slate-50/70 dark:bg-slate-900/50 border-b border-slate-200 dark:border-slate-800">
+              <div className="inline-flex flex-wrap rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-white dark:bg-slate-900 text-xs">
+                {(
+                  [
+                    { id: 'all', label: 'All Sections' },
+                    { id: 'stats', label: 'Stats & Notes' },
+                    { id: 'strategy', label: 'Pillars & Keywords' },
+                    { id: 'hooks', label: 'Hooks & Variations' },
+                    { id: 'projection', label: '30d Projection' },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setInteractiveTab(tab.id)}
+                    className={`px-3 py-1 rounded-md font-medium cursor-pointer ${
+                      interactiveTab === tab.id
+                        ? 'bg-indigo-600 text-white'
+                        : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              <label className="relative flex items-center text-xs">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5" />
+                <input
+                  type="search"
+                  value={interactiveSearch}
+                  onChange={(e) => setInteractiveSearch(e.target.value)}
+                  placeholder="Filter pillars, keywords, drafts..."
+                  className="pl-8 pr-3 py-1.5 w-60 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                />
+              </label>
+            </div>
+
+            <div className="p-6 overflow-y-auto space-y-6 text-xs">
+              {(interactiveTab === 'all' || interactiveTab === 'stats') && (
+                <section className="space-y-3">
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Distribution Summary &amp; Metadata
+                  </h3>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono tabular-nums">
+                    <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800">
+                      <div className="font-sans text-slate-500">Titles (N)</div>
+                      <div className="text-base font-bold mt-0.5">{stats.count.toLocaleString()}</div>
+                    </div>
+                    <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800">
+                      <div className="font-sans text-slate-500">Mean / Median</div>
+                      <div className="text-base font-bold mt-0.5">
+                        {stats.mean.toFixed(1)} / {stats.median.toFixed(1)}
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800">
+                      <div className="font-sans text-slate-500">IQR (Q1–Q3)</div>
+                      <div className="text-base font-bold mt-0.5">
+                        {stats.q1.toFixed(0)}–{stats.q3.toFixed(0)} ch
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800">
+                      <div className="font-sans text-slate-500">Outliers</div>
+                      <div className="text-base font-bold mt-0.5">
+                        {stats.outliers.totalOutlierCount.toLocaleString()}
+                      </div>
+                    </div>
+                  </div>
+                  {(dataset.notes?.trim() || (dataset.tags && dataset.tags.length > 0)) && (
+                    <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 space-y-1">
+                      {dataset.tags && dataset.tags.length > 0 && (
+                        <div className="font-mono text-indigo-600 dark:text-indigo-400">
+                          Tags: {dataset.tags.join(' · ')}
+                        </div>
+                      )}
+                      {dataset.notes?.trim() && <p>{dataset.notes.trim()}</p>}
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {(interactiveTab === 'all' || interactiveTab === 'strategy') &&
+                contentPillars &&
+                contentPillars.pillars.length > 0 && (
+                  <section className="space-y-2">
+                    <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      Content Pillars ({contentPillars.clusteredCount}/{contentPillars.totalTitles} clustered)
+                    </h3>
+                    <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-lg">
+                      <table className="w-full text-xs">
+                        <thead className="bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800">
+                          <tr>
+                            <th className="py-2 px-3 text-left">Pillar</th>
+                            <th className="py-2 px-3 text-right">Titles</th>
+                            <th className="py-2 px-3 text-right">Share</th>
+                            <th className="py-2 px-3 text-right">Mean Len</th>
+                            <th className="py-2 px-3 text-right">Med Outcome</th>
+                            <th className="py-2 px-3 text-left">Top Keywords</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                          {contentPillars.pillars
+                            .filter((p) => {
+                              const q = interactiveSearch.trim().toLowerCase();
+                              return (
+                                !q ||
+                                p.label.toLowerCase().includes(q) ||
+                                p.topKeywords.some((k) => k.toLowerCase().includes(q))
+                              );
+                            })
+                            .map((p) => (
+                              <tr key={p.id}>
+                                <td className="py-2 px-3 font-medium">{p.label}</td>
+                                <td className="py-2 px-3 text-right font-mono">{p.count}</td>
+                                <td className="py-2 px-3 text-right font-mono">
+                                  {p.sharePct.toFixed(1)}%
+                                </td>
+                                <td className="py-2 px-3 text-right font-mono">
+                                  {p.meanLength.toFixed(1)} ch
+                                </td>
+                                <td className="py-2 px-3 text-right font-mono">
+                                  {p.medianOutcome !== null
+                                    ? formatOutcomeCompact(p.medianOutcome)
+                                    : '—'}
+                                </td>
+                                <td className="py-2 px-3 font-mono text-slate-500">
+                                  {p.topKeywords.slice(0, 4).join(', ')}
+                                </td>
+                              </tr>
+                            ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+                )}
+
+              {(interactiveTab === 'all' || interactiveTab === 'strategy') &&
+                keywordIntel &&
+                keywordIntel.unigrams.length > 0 && (
+                  <section className="space-y-2">
+                    <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      Top Keywords
+                    </h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                      {keywordIntel.unigrams
+                        .slice(0, 24)
+                        .filter((u) => {
+                          const q = interactiveSearch.trim().toLowerCase();
+                          return !q || u.term.toLowerCase().includes(q);
+                        })
+                        .map((u) => (
+                          <div
+                            key={u.term}
+                            className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 flex items-center justify-between"
+                          >
+                            <span className="font-mono font-semibold">{u.term}</span>
+                            <span className="font-mono text-slate-500 tabular-nums">
+                              {u.documentPct.toFixed(1)}%
+                              {u.medianOutcome !== null
+                                ? ` · ${formatOutcomeCompact(u.medianOutcome)}`
+                                : ''}
+                            </span>
+                          </div>
+                        ))}
+                    </div>
+                  </section>
+                )}
+
+              {(interactiveTab === 'all' || interactiveTab === 'hooks') &&
+                hookArchetypes &&
+                hookArchetypes.archetypes.length > 0 && (
+                  <section className="space-y-2">
+                    <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      Hook Archetypes
+                    </h3>
+                    <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-lg">
+                      <table className="w-full text-xs">
+                        <thead className="bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800">
+                          <tr>
+                            <th className="py-2 px-3 text-left">Archetype</th>
+                            <th className="py-2 px-3 text-right">Matches</th>
+                            <th className="py-2 px-3 text-right">Share</th>
+                            <th className="py-2 px-3 text-right">Med Outcome</th>
+                            <th className="py-2 px-3 text-right">Lift vs Rest</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                          {hookArchetypes.archetypes
+                            .filter((a) => {
+                              const q = interactiveSearch.trim().toLowerCase();
+                              return !q || a.label.toLowerCase().includes(q);
+                            })
+                            .map((a) => (
+                              <tr key={a.id}>
+                                <td className="py-2 px-3 font-medium">{a.label}</td>
+                                <td className="py-2 px-3 text-right font-mono">{a.count}</td>
+                                <td className="py-2 px-3 text-right font-mono">
+                                  {a.sharePct.toFixed(1)}%
+                                </td>
+                                <td className="py-2 px-3 text-right font-mono">
+                                  {a.medianOutcome !== null
+                                    ? formatOutcomeCompact(a.medianOutcome)
+                                    : '—'}
+                                </td>
+                                <td className="py-2 px-3 text-right font-mono">
+                                  {a.liftVsRestPct !== null
+                                    ? `${a.liftVsRestPct >= 0 ? '+' : ''}${a.liftVsRestPct.toFixed(1)}%`
+                                    : '—'}
+                                </td>
+                              </tr>
+                            ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+                )}
+
+              {(interactiveTab === 'all' || interactiveTab === 'hooks') &&
+                scoredVariations.length > 0 && (
+                  <section className="space-y-2">
+                    <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      Scored Title Studio Variations
+                    </h3>
+                    <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg">
+                      {scoredVariations
+                        .filter((v) => {
+                          const q = interactiveSearch.trim().toLowerCase();
+                          return !q || v.analysis.title.toLowerCase().includes(q);
+                        })
+                        .map((v, idx) => (
+                          <div key={idx} className="p-2.5 flex items-center justify-between gap-3">
+                            <span className="font-medium truncate">{v.analysis.title}</span>
+                            <span className="font-mono shrink-0 text-indigo-600 dark:text-indigo-400">
+                              {v.score.overallScore}/100 · {v.analysis.charCount}ch
+                            </span>
+                          </div>
+                        ))}
+                    </div>
+                  </section>
+                )}
+
+              {(interactiveTab === 'all' || interactiveTab === 'projection') && (
+                <section className="space-y-2">
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    30-Day Snapshot Trend Projection
+                  </h3>
+                  <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                    {snapshotProjection.summaryText}
+                  </p>
+                  {snapshotProjection.lengthSeries && (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 font-mono tabular-nums">
+                      <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800">
+                        <div className="font-sans text-slate-500">Latest Length</div>
+                        <div className="font-bold mt-0.5">
+                          {snapshotProjection.lengthSeries.latestValue.toFixed(1)} ch
+                        </div>
+                      </div>
+                      <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800">
+                        <div className="font-sans text-slate-500">Projected +30d</div>
+                        <div className="font-bold mt-0.5">
+                          {snapshotProjection.lengthSeries.projectedDay30Value.toFixed(1)} ch
+                        </div>
+                      </div>
+                      <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800">
+                        <div className="font-sans text-slate-500">30d Slope</div>
+                        <div className="font-bold mt-0.5">
+                          {snapshotProjection.lengthSeries.projectedDelta30 >= 0 ? '+' : ''}
+                          {snapshotProjection.lengthSeries.projectedDelta30.toFixed(1)} ch
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </section>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

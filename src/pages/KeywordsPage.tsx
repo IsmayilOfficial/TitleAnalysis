@@ -24,6 +24,7 @@ import {
 import { formatOutcomeCompact } from '../lib/outcomeCorrelation';
 import { formatPValue } from '../lib/twoSampleTests';
 import { exportKeywordsCsv } from '../lib/exportUtils';
+import { KeywordDeepDiveSection } from '../components/keywords/KeywordDeepDiveSection';
 
 interface KeywordsPageProps {
   dataset: DatasetEntry;
@@ -1153,6 +1154,17 @@ export const KeywordsPage: React.FC<KeywordsPageProps> = ({
           </div>
         </section>
       )}
+
+      <KeywordDeepDiveSection
+        records={dataset.records}
+        outcomeLabel={outcomeLabel}
+        topUnigrams={intel.unigrams}
+        customStopWords={customStopWords}
+        disabledDefaultStopWords={disabledDefaultStopWords}
+        onInspectKeyword={(term) => selectKeywordDrill(term)}
+        onSendTitleToStudio={onSendTitleToStudio}
+        onNavigate={onNavigate}
+      />
     </div>
   );
 };

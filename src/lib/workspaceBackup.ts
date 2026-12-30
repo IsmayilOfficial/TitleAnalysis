@@ -1,21 +1,31 @@
 import {
+  AbExperimentEntry,
+  AnalyticsFilterPreset,
   AppSettings,
+  BrandVoiceRules,
   DatasetEntry,
+  ExplorerFilterPreset,
+  MetricSnapshotEntry,
   SavedTitleCollection,
+  ThumbnailDraft,
   TitleHistoryEntry,
   TitleScoringWeights,
   TitleVariation,
 } from '../types/analysis';
-import { DEFAULT_SCORING_WEIGHTS, DEFAULT_SETTINGS } from './storage';
+import {
+  DEFAULT_BRAND_VOICE,
+  DEFAULT_SCORING_WEIGHTS,
+  DEFAULT_SETTINGS,
+} from './storage';
 import { DEFAULT_PERCENTILES } from './titleAnalysis';
 import { triggerFileDownload } from './exportUtils';
 
 export const WORKSPACE_BACKUP_FORMAT = 'titleanalysis-studio-backup' as const;
-export const WORKSPACE_BACKUP_VERSION = 1 as const;
+export const WORKSPACE_BACKUP_VERSION = 2 as const;
 
 export interface WorkspaceBackupPayload {
   format: typeof WORKSPACE_BACKUP_FORMAT;
-  version: typeof WORKSPACE_BACKUP_VERSION;
+  version: 1 | 2;
   exportedAt: string;
   settings: AppSettings;
   percentiles: number[];
@@ -26,6 +36,12 @@ export interface WorkspaceBackupPayload {
   history: TitleHistoryEntry[];
   collections: SavedTitleCollection[];
   customDatasets: DatasetEntry[];
+  metricSnapshots?: MetricSnapshotEntry[];
+  abExperiments?: AbExperimentEntry[];
+  brandVoiceRules?: BrandVoiceRules;
+  analyticsPresets?: AnalyticsFilterPreset[];
+  explorerPresets?: ExplorerFilterPreset[];
+  thumbnailDrafts?: ThumbnailDraft[];
 }
 
 export interface WorkspaceBackupInput {
@@ -38,6 +54,12 @@ export interface WorkspaceBackupInput {
   history: TitleHistoryEntry[];
   collections: SavedTitleCollection[];
   customDatasets: DatasetEntry[];
+  metricSnapshots?: MetricSnapshotEntry[];
+  abExperiments?: AbExperimentEntry[];
+  brandVoiceRules?: BrandVoiceRules;
+  analyticsPresets?: AnalyticsFilterPreset[];
+  explorerPresets?: ExplorerFilterPreset[];
+  thumbnailDrafts?: ThumbnailDraft[];
 }
 
 export function buildWorkspaceBackupPayload(
@@ -66,6 +88,12 @@ export function buildWorkspaceBackupPayload(
             }
           : undefined,
       })),
+    metricSnapshots: input.metricSnapshots ?? [],
+    abExperiments: input.abExperiments ?? [],
+    brandVoiceRules: input.brandVoiceRules ?? DEFAULT_BRAND_VOICE,
+    analyticsPresets: input.analyticsPresets ?? [],
+    explorerPresets: input.explorerPresets ?? [],
+    thumbnailDrafts: input.thumbnailDrafts ?? [],
   };
 }
 
@@ -128,10 +156,10 @@ export function validateAndParseWorkspaceBackup(rawJson: string): ParseBackupRes
     };
   }
 
-  if (parsed.version !== WORKSPACE_BACKUP_VERSION) {
+  if (parsed.version !== 1 && parsed.version !== WORKSPACE_BACKUP_VERSION) {
     return {
       ok: false,
-      error: `Unsupported backup version (${String(parsed.version)}). Expected version ${WORKSPACE_BACKUP_VERSION}.`,
+      error: `Unsupported backup version (${String(parsed.version)}). Expected version 1 or ${WORKSPACE_BACKUP_VERSION}.`,
     };
   }
 
@@ -289,11 +317,89 @@ export function validateAndParseWorkspaceBackup(rawJson: string): ParseBackupRes
     });
   }
 
+  // Validate optional v2 extended workspace stores
+  const metricSnapshots = Array.isArray(parsed.metricSnapshots)
+    ? parsed.metricSnapshots.filter(
+        (s): s is MetricSnapshotEntry =>
+          isPlainObject(s) &&
+          typeof s.id === 'string' &&
+          typeof s.datasetId === 'string' &&
+          typeof s.capturedAt === 'string' &&
+          isValidNumber(s.mean) &&
+          isValidNumber(s.median),
+      )
+    : undefined;
+
+  const abExperiments = Array.isArray(parsed.abExperiments)
+    ? parsed.abExperiments.filter(
+        (e): e is AbExperimentEntry =>
+          isPlainObject(e) &&
+          typeof e.id === 'string' &&
+          typeof e.label === 'string' &&
+          typeof e.variantA === 'string' &&
+          typeof e.variantB === 'string',
+      )
+    : undefined;
+
+  let brandVoiceRules: BrandVoiceRules | undefined;
+  if (isPlainObject(parsed.brandVoiceRules)) {
+    const bv = parsed.brandVoiceRules;
+    brandVoiceRules = {
+      bannedWords: Array.isArray(bv.bannedWords)
+        ? bv.bannedWords.filter((w): w is string => typeof w === 'string')
+        : DEFAULT_BRAND_VOICE.bannedWords,
+      requiredKeyword:
+        typeof bv.requiredKeyword === 'string'
+          ? bv.requiredKeyword
+          : DEFAULT_BRAND_VOICE.requiredKeyword,
+      channelSuffix:
+        typeof bv.channelSuffix === 'string'
+          ? bv.channelSuffix
+          : DEFAULT_BRAND_VOICE.channelSuffix,
+      maxChars:
+        isValidNumber(bv.maxChars) && bv.maxChars >= 20 && bv.maxChars <= 100
+          ? bv.maxChars
+          : DEFAULT_BRAND_VOICE.maxChars,
+      avoidAllCaps:
+        typeof bv.avoidAllCaps === 'boolean'
+          ? bv.avoidAllCaps
+          : DEFAULT_BRAND_VOICE.avoidAllCaps,
+      avoidExclamation:
+        typeof bv.avoidExclamation === 'boolean'
+          ? bv.avoidExclamation
+          : DEFAULT_BRAND_VOICE.avoidExclamation,
+    };
+  }
+
+  const analyticsPresets = Array.isArray(parsed.analyticsPresets)
+    ? parsed.analyticsPresets.filter(
+        (p): p is AnalyticsFilterPreset =>
+          isPlainObject(p) && typeof p.id === 'string' && typeof p.name === 'string',
+      )
+    : undefined;
+
+  const explorerPresets = Array.isArray(parsed.explorerPresets)
+    ? parsed.explorerPresets.filter(
+        (p): p is ExplorerFilterPreset =>
+          isPlainObject(p) && typeof p.id === 'string' && typeof p.name === 'string',
+      )
+    : undefined;
+
+  const thumbnailDrafts = Array.isArray(parsed.thumbnailDrafts)
+    ? parsed.thumbnailDrafts.filter(
+        (t): t is ThumbnailDraft =>
+          isPlainObject(t) &&
+          typeof t.id === 'string' &&
+          typeof t.name === 'string' &&
+          typeof t.dataUrl === 'string',
+      )
+    : undefined;
+
   return {
     ok: true,
     data: {
       format: WORKSPACE_BACKUP_FORMAT,
-      version: WORKSPACE_BACKUP_VERSION,
+      version: parsed.version === 1 ? 1 : WORKSPACE_BACKUP_VERSION,
       exportedAt:
         typeof parsed.exportedAt === 'string' ? parsed.exportedAt : new Date().toISOString(),
       settings,
@@ -305,6 +411,12 @@ export function validateAndParseWorkspaceBackup(rawJson: string): ParseBackupRes
       history,
       collections,
       customDatasets,
+      metricSnapshots,
+      abExperiments,
+      brandVoiceRules,
+      analyticsPresets,
+      explorerPresets,
+      thumbnailDrafts,
     },
   };
 }

@@ -298,7 +298,7 @@ const HOOK_DEFINITIONS: Array<{
     id: 'listicle',
     label: 'Listicle / Ranked',
     description: 'Enumerated points ("5 tips", "top 10", "7 mistakes", "3 ways")',
-    regex: /\b(top\s+\d+|\d+\s+(tips|ways|tricks|mistakes|reasons|lessons|rules|hacks|steps|habits|laws|ideas|secrets))\b/i,
+    regex: /\b(top\s+\d+|\d+\s+(?:\w+\s+){0,2}(tips|ways|tricks|mistakes|reasons|lessons|rules|hacks|steps|habits|laws|ideas|secrets))\b/i,
   },
   {
     id: 'curiosity',

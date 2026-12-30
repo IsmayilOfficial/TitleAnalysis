@@ -21,19 +21,31 @@ import {
 } from './lib/csvParser';
 import {
   DEFAULT_SETTINGS,
+  loadAbExperiments,
+  loadAnalyticsPresets,
+  loadBrandVoiceRules,
   loadCustomDatasets,
   loadCustomStopWords,
   loadDisabledDefaultStopWords,
+  loadExplorerPresets,
+  loadMetricSnapshots,
   loadScoringWeights,
   loadSettings,
+  loadThumbnailDrafts,
   loadTitleCollections,
   loadTitleHistory,
   loadVariations,
+  saveAbExperiments,
+  saveAnalyticsPresets,
+  saveBrandVoiceRules,
   saveCustomDatasets,
   saveCustomStopWords,
   saveDisabledDefaultStopWords,
+  saveExplorerPresets,
+  saveMetricSnapshots,
   saveScoringWeights,
   saveSettings,
+  saveThumbnailDrafts,
   saveTitleCollections,
   saveTitleHistory,
   saveVariations,
@@ -583,6 +595,13 @@ export function App() {
   }, []);
 
   const handleExportWorkspaceBackup = useCallback(() => {
+    const metricSnapshots = loadMetricSnapshots();
+    const abExperiments = loadAbExperiments();
+    const brandVoiceRules = loadBrandVoiceRules();
+    const analyticsPresets = loadAnalyticsPresets();
+    const explorerPresets = loadExplorerPresets();
+    const thumbnailDrafts = loadThumbnailDrafts();
+
     const filename = exportWorkspaceBackupFile({
       settings,
       percentiles,
@@ -593,11 +612,17 @@ export function App() {
       history,
       collections,
       customDatasets,
+      metricSnapshots,
+      abExperiments,
+      brandVoiceRules,
+      analyticsPresets,
+      explorerPresets,
+      thumbnailDrafts,
     });
     pushToast(
       'success',
       'Exported Workspace Backup JSON',
-      `${filename} (${customDatasets.length} custom datasets, ${variations.length} variations, ${collections.length} collections)`,
+      `${filename} (${customDatasets.length} custom datasets, ${metricSnapshots.length} snapshots, ${abExperiments.length} A/B logs, ${thumbnailDrafts.length} thumbnails)`,
     );
   }, [
     settings,
@@ -641,6 +666,25 @@ export function App() {
       setCollections(backup.collections);
       saveTitleCollections(backup.collections);
 
+      if (backup.metricSnapshots !== undefined) {
+        saveMetricSnapshots(backup.metricSnapshots);
+      }
+      if (backup.abExperiments !== undefined) {
+        saveAbExperiments(backup.abExperiments);
+      }
+      if (backup.brandVoiceRules !== undefined) {
+        saveBrandVoiceRules(backup.brandVoiceRules);
+      }
+      if (backup.analyticsPresets !== undefined) {
+        saveAnalyticsPresets(backup.analyticsPresets);
+      }
+      if (backup.explorerPresets !== undefined) {
+        saveExplorerPresets(backup.explorerPresets);
+      }
+      if (backup.thumbnailDrafts !== undefined) {
+        saveThumbnailDrafts(backup.thumbnailDrafts);
+      }
+
       // Replace custom datasets in IndexedDB + fallback localStorage
       await clearAllDatasetsFromIdb();
       for (const ds of backup.customDatasets) {
@@ -658,7 +702,7 @@ export function App() {
       pushToast(
         'success',
         'Workspace Restored from Backup',
-        `${backup.customDatasets.length} custom datasets, ${backup.variations.length} variations, and ${backup.collections.length} collections loaded.`,
+        `${backup.customDatasets.length} custom datasets, ${backup.variations.length} variations, ${backup.metricSnapshots?.length ?? 0} snapshots, and ${backup.abExperiments?.length ?? 0} A/B logs loaded.`,
       );
     },
     [builtInDatasets, pushToast],

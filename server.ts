@@ -170,6 +170,41 @@ interface AnalystDatasetContext {
     risingTerms: Array<{ term: string; deltaPp: number }>;
     fadingTerms: Array<{ term: string; deltaPp: number }>;
   };
+  pillarsSummary?: {
+    clusteredCount: number;
+    totalTitles: number;
+    pillars: Array<{
+      label: string;
+      count: number;
+      sharePct: number;
+      meanLength: number;
+      medianOutcome: number | null;
+    }>;
+  };
+  hooksSummary?: {
+    outcomeLabel: string;
+    archetypes: Array<{
+      label: string;
+      count: number;
+      sharePct: number;
+      meanLength: number;
+      medianOutcome: number | null;
+      liftVsRestPct: number | null;
+    }>;
+  };
+  projectionSummary?: {
+    snapshotCount: number;
+    spanDays: number;
+    sameDayWarning: boolean;
+    lengthMetricLabel?: string;
+    latestLength?: number;
+    projectedDay30Length?: number;
+    projectedDelta30Chars?: number;
+    outcomeMetricLabel?: string;
+    latestOutcome?: number;
+    projectedDay30Outcome?: number;
+    summaryText: string;
+  };
 }
 
 interface AnalystHistoryTurn {
@@ -260,7 +295,8 @@ async function startServer() {
       '6. When comparisonDataset is present, cite exact two-sample test statistics (Welch t, Hedges g, Mann-Whitney U/p, rank-biserial r) and keyword share percentage-point diffs accurately.',
       '7. When normalitySummary, bootstrapCis, or regressionSummary are present, cite exact Jarque-Bera / Anderson-Darling p-values, bootstrap 95% CIs for mean and median, OLS regression R²/Adj R²/F/p, coefficient % diffs, and any VIF multicollinearity warnings strictly as observational diagnostics without claiming causality.',
       '8. When heatmapSummary or keywordTrendsSummary are present, cite exact peak publishing days/UTC hours (noting date-only timestamps when hasTimeOfDay is false) and rising/fading keyword percentage-point shifts.',
-      '9. Keep answers concise, clear, and practical for YouTube creators and analysts.',
+      '9. When pillarsSummary, hooksSummary, or projectionSummary are present, cite exact Content Pillar shares/median outcomes, Hook Archetype lift percentages, and 30-day Snapshot Projection linear extrapolations strictly as descriptive trend diagnostics (never guaranteed forecasts).',
+      '10. Keep answers concise, clear, and practical for YouTube creators and analysts.',
     ].join('\n');
 
     const promptPayload = JSON.stringify(

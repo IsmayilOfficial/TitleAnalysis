@@ -48,6 +48,41 @@ export interface OfflineAnalystContext {
     risingTerms: Array<{ term: string; deltaPp: number }>;
     fadingTerms: Array<{ term: string; deltaPp: number }>;
   };
+  pillarsSummary?: {
+    clusteredCount: number;
+    totalTitles: number;
+    pillars: Array<{
+      label: string;
+      count: number;
+      sharePct: number;
+      meanLength: number;
+      medianOutcome: number | null;
+    }>;
+  };
+  hooksSummary?: {
+    outcomeLabel: string;
+    archetypes: Array<{
+      label: string;
+      count: number;
+      sharePct: number;
+      meanLength: number;
+      medianOutcome: number | null;
+      liftVsRestPct: number | null;
+    }>;
+  };
+  projectionSummary?: {
+    snapshotCount: number;
+    spanDays: number;
+    sameDayWarning: boolean;
+    lengthMetricLabel?: string;
+    latestLength?: number;
+    projectedDay30Length?: number;
+    projectedDelta30Chars?: number;
+    outcomeMetricLabel?: string;
+    latestOutcome?: number;
+    projectedDay30Outcome?: number;
+    summaryText: string;
+  };
   comparisonDataset?: {
     name: string;
     mean: number;
@@ -143,6 +178,32 @@ export function buildOfflineAnalystBriefing(
         `Fading keywords: ${kt.fadingTerms.slice(0, 4).map((t) => `${t.term} (${t.deltaPp.toFixed(1)} pp)`).join(', ')}.`,
       );
     }
+  }
+
+  if (ctx.pillarsSummary && ctx.pillarsSummary.pillars.length > 0) {
+    const topPillar = ctx.pillarsSummary.pillars[0];
+    facts.push(
+      `Content pillars (${ctx.pillarsSummary.clusteredCount}/${ctx.pillarsSummary.totalTitles} clustered): top cluster "${topPillar.label}" (${topPillar.count} titles, ${topPillar.sharePct.toFixed(1)}%${topPillar.medianOutcome !== null ? `, median outcome ${Math.round(topPillar.medianOutcome).toLocaleString()}` : ''}).`,
+    );
+  }
+
+  if (ctx.hooksSummary && ctx.hooksSummary.archetypes.length > 0) {
+    const topHook =
+      ctx.hooksSummary.archetypes.find((a) => a.liftVsRestPct !== null) ??
+      ctx.hooksSummary.archetypes[0];
+    if (topHook) {
+      facts.push(
+        `Hook archetypes: "${topHook.label}" appears in ${topHook.count} titles (${topHook.sharePct.toFixed(1)}%${topHook.liftVsRestPct !== null ? `, ${topHook.liftVsRestPct >= 0 ? '+' : ''}${topHook.liftVsRestPct.toFixed(1)}% median ${ctx.hooksSummary.outcomeLabel} lift vs. rest` : ''}).`,
+      );
+    }
+  }
+
+  if (ctx.projectionSummary) {
+    const ps = ctx.projectionSummary;
+    facts.push(
+      `30-day Snapshot Projection (${ps.snapshotCount} snapshots over ${ps.spanDays.toFixed(1)}d): ${ps.summaryText}`,
+    );
+    paragraphs.push(ps.summaryText);
   }
 
   if (ctx.comparisonDataset) {

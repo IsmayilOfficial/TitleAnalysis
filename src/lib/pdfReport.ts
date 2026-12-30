@@ -30,6 +30,8 @@ import {
   OutcomeParetoResult,
   TopVsBottomComparison,
 } from './cohortAnalysis';
+import { ContentPillarsResult, HookArchetypesResult } from './contentIntelligence';
+import { SnapshotProjectionResult } from './snapshotProjection';
 
 export interface PdfSectionOptions {
   metadata: boolean;
@@ -57,6 +59,9 @@ export interface PdfSectionOptions {
   cohortComparisonChart: boolean;
   datasetNotesAndTags: boolean;
   abExperimentLog: boolean;
+  contentPillars: boolean;
+  hookArchetypes: boolean;
+  snapshotProjectionChart: boolean;
 }
 
 export const DEFAULT_PDF_SECTIONS: PdfSectionOptions = {
@@ -85,6 +90,9 @@ export const DEFAULT_PDF_SECTIONS: PdfSectionOptions = {
   cohortComparisonChart: true,
   datasetNotesAndTags: true,
   abExperimentLog: true,
+  contentPillars: true,
+  hookArchetypes: true,
+  snapshotProjectionChart: true,
 };
 
 export interface PdfReportInput {
@@ -104,6 +112,9 @@ export interface PdfReportInput {
   correlationMatrix?: FeatureCorrelationMatrixResult | null;
   cohortComparison?: TopVsBottomComparison | null;
   abExperiments?: AbExperimentEntry[];
+  contentPillars?: ContentPillarsResult | null;
+  hookArchetypes?: HookArchetypesResult | null;
+  snapshotProjection?: SnapshotProjectionResult | null;
   scoredVariations: Array<{
     analysis: SingleTitleAnalysis;
     readability: ReadabilityAnalysis;
@@ -1433,6 +1444,147 @@ function renderCohortDeltasPngDataUrl(
   return canvas.toDataURL('image/png');
 }
 
+function renderSnapshotProjectionPngDataUrl(
+  proj: SnapshotProjectionResult,
+): string | null {
+  if (typeof document === 'undefined' || !proj.hasEnoughForProjection || !proj.lengthSeries) {
+    return null;
+  }
+  const series = proj.lengthSeries;
+  const width = 1200;
+  const height = 410;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, width, height);
+  ctx.strokeStyle = '#e2e8f0';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(1, 1, width - 2, height - 2);
+
+  ctx.fillStyle = '#0f172a';
+  ctx.font = 'bold 20px system-ui, -apple-system, sans-serif';
+  ctx.fillText(
+    sanitizePdfText(
+      `30-Day Snapshot Trend Projection (${series.metricLabel} · ${series.pointCount} snapshots)`,
+    ),
+    32,
+    36,
+  );
+
+  const padL = 78;
+  const padR = 46;
+  const padT = 66;
+  const padB = 56;
+  const plotW = width - padL - padR;
+  const plotH = height - padT - padB;
+
+  const maxDay = Math.max(
+    1,
+    series.projection[series.projection.length - 1]?.dayFromStart ?? 30,
+  );
+  const minY = series.minY;
+  const spanY = Math.max(1, series.maxY - minY);
+  const toX = (d: number) => padL + (d / maxDay) * plotW;
+  const toY = (v: number) => padT + plotH - ((v - minY) / spanY) * plotH;
+
+  // Grid lines
+  for (let i = 0; i <= 4; i++) {
+    const val = minY + (spanY * i) / 4;
+    const py = toY(val);
+    ctx.strokeStyle = i === 0 ? '#94a3b8' : '#e2e8f0';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(padL, py);
+    ctx.lineTo(width - padR, py);
+    ctx.stroke();
+
+    ctx.fillStyle = '#64748b';
+    ctx.font = '13px monospace';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`${val.toFixed(1)} ch`, padL - 10, py);
+  }
+
+  // Projection zone tint
+  const splitX = toX(series.historical[series.historical.length - 1]?.dayFromStart ?? 0);
+  ctx.fillStyle = 'rgba(79, 70, 229, 0.05)';
+  ctx.fillRect(splitX, padT, width - padR - splitX, plotH);
+
+  // 95% CI ribbon if available
+  const ciPts = series.projection.filter((p) => p.ciLow !== null && p.ciHigh !== null);
+  if (ciPts.length >= 2) {
+    ctx.beginPath();
+    ciPts.forEach((p, idx) => {
+      if (idx === 0) ctx.moveTo(toX(p.dayFromStart), toY(p.ciHigh as number));
+      else ctx.lineTo(toX(p.dayFromStart), toY(p.ciHigh as number));
+    });
+    for (let i = ciPts.length - 1; i >= 0; i--) {
+      ctx.lineTo(toX(ciPts[i].dayFromStart), toY(ciPts[i].ciLow as number));
+    }
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(139, 92, 246, 0.16)';
+    ctx.fill();
+  }
+
+  // Historical polyline
+  ctx.beginPath();
+  series.historical.forEach((pt, idx) => {
+    if (idx === 0) ctx.moveTo(toX(pt.dayFromStart), toY(pt.value));
+    else ctx.lineTo(toX(pt.dayFromStart), toY(pt.value));
+  });
+  ctx.strokeStyle = '#4f46e5';
+  ctx.lineWidth = 3.2;
+  ctx.stroke();
+
+  // Projected dashed line
+  if (series.projection.length >= 2) {
+    ctx.beginPath();
+    ctx.setLineDash([7, 5]);
+    series.projection.forEach((pt, idx) => {
+      if (idx === 0) ctx.moveTo(toX(pt.dayFromStart), toY(pt.predicted));
+      else ctx.lineTo(toX(pt.dayFromStart), toY(pt.predicted));
+    });
+    ctx.strokeStyle = '#8b5cf6';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // Historical dots
+  series.historical.forEach((pt) => {
+    ctx.beginPath();
+    ctx.arc(toX(pt.dayFromStart), toY(pt.value), 5, 0, Math.PI * 2);
+    ctx.fillStyle = '#4f46e5';
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  });
+
+  // Labels
+  ctx.fillStyle = '#64748b';
+  ctx.font = '13px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.fillText(series.historical[0]?.dateLabel ?? 'Start', toX(0), padT + plotH + 10);
+  ctx.fillText(
+    series.historical[series.historical.length - 1]?.dateLabel ?? 'Latest',
+    splitX,
+    padT + plotH + 10,
+  );
+  ctx.fillText(
+    `+30d (${series.projectedDay30Value.toFixed(1)} ch)`,
+    width - padR - 44,
+    padT + plotH + 10,
+  );
+
+  return canvas.toDataURL('image/png');
+}
+
 export function buildStatisticalPdfDocument(input: PdfReportInput): jsPDF {
   const {
     dataset,
@@ -2582,6 +2734,115 @@ export function buildStatisticalPdfDocument(input: PdfReportInput): jsPDF {
       },
     });
     y = getLastTableY(doc, y + 25) + 6;
+  }
+
+  // Round 10: Auto-Clustered Content Pillars Table
+  if (sections.contentPillars && input.contentPillars && input.contentPillars.pillars.length > 0) {
+    const cp = input.contentPillars;
+    y = drawSectionHeading(
+      doc,
+      `${sectionNum}. Content Pillars (${cp.clusteredCount}/${cp.totalTitles} Clustered)`,
+      y,
+    );
+    sectionNum++;
+    autoTable(doc, {
+      startY: y,
+      margin: { left: 14, right: 14 },
+      head: [
+        cp.hasOutcomes
+          ? ['Pillar Cluster', 'Titles', 'Share', 'Mean Len', `Median ${cp.outcomeLabel}`, 'Top Terms']
+          : ['Pillar Cluster', 'Titles', 'Share', 'Mean Len', 'Top Terms'],
+      ],
+      body: cp.pillars.slice(0, 12).map((p) => {
+        const base = [
+          sanitizePdfText(p.label),
+          p.count.toLocaleString(),
+          `${p.sharePct.toFixed(1)}%`,
+          `${p.meanLength.toFixed(1)} ch`,
+        ];
+        if (cp.hasOutcomes) {
+          base.push(p.medianOutcome !== null ? formatOutcomeCompact(p.medianOutcome) : '-');
+        }
+        base.push(sanitizePdfText(p.topKeywords.slice(0, 4).join(', ')));
+        return base;
+      }),
+      theme: 'striped',
+      styles: { fontSize: 7.4, cellPadding: 2, textColor: [30, 41, 59] },
+      headStyles: {
+        fillColor: [79, 70, 229],
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+      },
+    });
+    y = getLastTableY(doc, y + 25) + 6;
+  }
+
+  // Round 10: Hook Archetype Performance Breakdown
+  if (sections.hookArchetypes && input.hookArchetypes && input.hookArchetypes.archetypes.length > 0) {
+    const ha = input.hookArchetypes;
+    y = drawSectionHeading(doc, `${sectionNum}. Hook Archetype Breakdown`, y);
+    sectionNum++;
+    autoTable(doc, {
+      startY: y,
+      margin: { left: 14, right: 14 },
+      head: [
+        ha.hasOutcomes
+          ? ['Hook Archetype', 'Matches', 'Share', 'Mean Len', `Median ${ha.outcomeLabel}`, 'Lift vs Rest']
+          : ['Hook Archetype', 'Matches', 'Share', 'Mean Len', 'Sample Title'],
+      ],
+      body: ha.archetypes.map((a) => {
+        const base = [
+          sanitizePdfText(a.label),
+          a.count.toLocaleString(),
+          `${a.sharePct.toFixed(1)}%`,
+          a.count > 0 ? `${a.meanLength.toFixed(1)} ch` : '-',
+        ];
+        if (ha.hasOutcomes) {
+          base.push(a.medianOutcome !== null ? formatOutcomeCompact(a.medianOutcome) : '-');
+          base.push(
+            a.liftVsRestPct !== null
+              ? `${a.liftVsRestPct >= 0 ? '+' : ''}${a.liftVsRestPct.toFixed(1)}%`
+              : '-',
+          );
+        } else {
+          base.push(sanitizePdfText(a.sampleTitle ?? '-'));
+        }
+        return base;
+      }),
+      theme: 'striped',
+      styles: { fontSize: 7.4, cellPadding: 2, textColor: [30, 41, 59] },
+      headStyles: {
+        fillColor: [5, 150, 105],
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+      },
+    });
+    y = getLastTableY(doc, y + 25) + 6;
+  }
+
+  // Round 10: 30-Day Historical Snapshot Trend Projection PNG
+  if (sections.snapshotProjectionChart && input.snapshotProjection?.hasEnoughForProjection) {
+    const projPng = renderSnapshotProjectionPngDataUrl(input.snapshotProjection);
+    if (projPng) {
+      y = ensureRoom(doc, y, 82);
+      y = drawSectionHeading(doc, `${sectionNum}. 30-Day Snapshot Trend Projection`, y);
+      sectionNum++;
+      doc.addImage(projPng, 'PNG', 14, y, 182, 62.2);
+      y += 66;
+    } else {
+      y = drawSectionHeading(doc, `${sectionNum}. 30-Day Snapshot Trend Projection`, y);
+      sectionNum++;
+    }
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(7.5);
+    doc.setTextColor(71, 85, 105);
+    const wrappedProj = doc.splitTextToSize(
+      sanitizePdfText(input.snapshotProjection.summaryText),
+      182,
+    );
+    y = ensureRoom(doc, y, wrappedProj.length * 3.8 + 4);
+    doc.text(wrappedProj, 14, y);
+    y += wrappedProj.length * 3.8 + 6;
   }
 
   // Methodology & Caveat Box

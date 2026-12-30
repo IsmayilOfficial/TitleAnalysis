@@ -8,6 +8,7 @@ import {
   ExplorerFilterPreset,
   MetricSnapshotEntry,
   SavedTitleCollection,
+  ThumbnailDraft,
   TitleHistoryEntry,
   TitleScoringWeights,
   TitleVariation,
@@ -27,6 +28,7 @@ const BRAND_VOICE_KEY = 'ta_studio_brand_voice_v1';
 const ANALYTICS_PRESETS_KEY = 'ta_studio_analytics_presets_v1';
 const EXPLORER_PRESETS_KEY = 'ta_studio_explorer_presets_v1';
 const METRIC_SNAPSHOTS_KEY = 'ta_studio_metric_snapshots_v1';
+const THUMBNAIL_DRAFTS_KEY = 'ta_studio_thumbnail_drafts_v1';
 
 export const DEFAULT_BRAND_VOICE: BrandVoiceRules = {
   bannedWords: [],
@@ -371,5 +373,27 @@ export function saveMetricSnapshots(entries: MetricSnapshotEntry[]): void {
     }
   } catch {
     // ignore
+  }
+}
+
+export function loadThumbnailDrafts(): ThumbnailDraft[] {
+  try {
+    const raw = localStorage.getItem(THUMBNAIL_DRAFTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveThumbnailDrafts(drafts: ThumbnailDraft[]): void {
+  try {
+    localStorage.setItem(THUMBNAIL_DRAFTS_KEY, JSON.stringify(drafts.slice(0, 12)));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('ta-thumbnails-updated'));
+    }
+  } catch {
+    // ignore quota errors for large image data URLs
   }
 }
