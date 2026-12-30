@@ -5,11 +5,17 @@ import { computeFullStats } from '../lib/titleAnalysis';
 import { analyzeTrends } from '../lib/trendAnalysis';
 import { analyzeOutcomeCorrelation, formatOutcomeCompact } from '../lib/outcomeCorrelation';
 import { analyzeKeywordIntelligence } from '../lib/keywordIntelligence';
+import {
+  computeBootstrapCIs,
+  computeNormalityAndQqPlot,
+  runPatternOutcomeRegression,
+} from '../lib/advancedStats';
 import { formatPValue } from '../lib/twoSampleTests';
 import { exportOutliersCsv, exportSampleYouTubeCsv } from '../lib/exportUtils';
 import { HistogramChart } from '../components/charts/HistogramChart';
 import { BoxPlotChart } from '../components/charts/BoxPlotChart';
 import { EcdfChart } from '../components/charts/EcdfChart';
+import { QqPlotChart } from '../components/charts/QqPlotChart';
 import { ComparisonOverlayChart } from '../components/charts/ComparisonOverlayChart';
 import { TrendTimeSeriesChart } from '../components/charts/TrendTimeSeriesChart';
 import { OutcomeScatterChart } from '../components/charts/OutcomeScatterChart';
@@ -117,6 +123,27 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
     if (!outcomeCorrelation.hasOutcomes || dataset.records.length === 0) return [];
     return analyzeKeywordIntelligence(dataset.records, [], []).patterns;
   }, [dataset.records, outcomeCorrelation.hasOutcomes]);
+
+  const normality = useMemo(
+    () => computeNormalityAndQqPlot(filteredLengths),
+    [filteredLengths],
+  );
+
+  const bootstrapCis = useMemo(
+    () => computeBootstrapCIs(filteredLengths, 1000),
+    [filteredLengths],
+  );
+
+  const regression = useMemo(
+    () =>
+      outcomeCorrelation.hasOutcomes
+        ? runPatternOutcomeRegression(
+            dataset.records,
+            dataset.quality.outcomeColumn || 'views',
+          )
+        : null,
+    [dataset.records, dataset.quality.outcomeColumn, outcomeCorrelation.hasOutcomes],
+  );
 
   const isFiltered = minFilter.trim() !== '' || maxFilter.trim() !== '';
 
@@ -231,6 +258,148 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
         <BoxPlotChart stats={filteredStats} />
         <EcdfChart stats={filteredStats} />
       </div>
+
+      {/* Bootstrap 95% CIs + Normality Diagnostics & Q-Q Plot */}
+      {(bootstrapCis || normality) && (
+        <section className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+          {/* Normality Tests & Q-Q Plot */}
+          {normality && (
+            <div className="xl:col-span-7 surface-card rounded-xl p-6 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800/80">
+                <div>
+                  <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                    Normality Diagnostics &amp; Q-Q Plot
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Checks how closely title lengths follow a Gaussian distribution (n ={' '}
+                    {normality.n.toLocaleString()}).
+                  </p>
+                </div>
+                <span
+                  className={`text-xs font-mono font-semibold px-2.5 py-1 rounded-md border self-start sm:self-auto ${
+                    normality.isNormal05
+                      ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                      : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                  }`}
+                >
+                  {normality.isNormal05 ? 'Consistent w/ Normal' : 'Non-Normal (p < 0.05)'}
+                </span>
+              </div>
+
+              <QqPlotChart result={normality} />
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs pt-1">
+                <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800">
+                  <div className="text-slate-500 dark:text-slate-400">Jarque-Bera</div>
+                  <div className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                    {normality.jarqueBeraStat.toFixed(2)}
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-500">
+                    p = {formatPValue(normality.jarqueBeraP)}
+                  </div>
+                </div>
+                <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800">
+                  <div className="text-slate-500 dark:text-slate-400">Anderson-Darling</div>
+                  <div className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                    {normality.andersonDarlingStat.toFixed(3)}
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-500">
+                    p = {formatPValue(normality.andersonDarlingP)}
+                  </div>
+                </div>
+                <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800">
+                  <div className="text-slate-500 dark:text-slate-400">Skewness</div>
+                  <div className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                    {normality.skewness >= 0 ? '+' : ''}
+                    {normality.skewness.toFixed(3)}
+                  </div>
+                  <div className="text-[11px] text-slate-500">0 = symmetric</div>
+                </div>
+                <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800">
+                  <div className="text-slate-500 dark:text-slate-400">Excess Kurtosis</div>
+                  <div className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                    {normality.excessKurtosis >= 0 ? '+' : ''}
+                    {normality.excessKurtosis.toFixed(3)}
+                  </div>
+                  <div className="text-[11px] text-slate-500">0 = normal tails</div>
+                </div>
+              </div>
+
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                {normality.verdict}
+              </p>
+            </div>
+          )}
+
+          {/* Bootstrap 95% Confidence Intervals */}
+          {bootstrapCis && (
+            <div className="xl:col-span-5 surface-card rounded-xl p-6 space-y-4">
+              <div className="pb-3 border-b border-slate-100 dark:border-slate-800/80">
+                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                  Bootstrap 95% Confidence Intervals
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Deterministic percentile bootstrap ({bootstrapCis.iterations.toLocaleString()}{' '}
+                  resamples, n = {bootstrapCis.sampleSize.toLocaleString()}).
+                </p>
+              </div>
+
+              {[
+                { label: 'Mean Title Length', data: bootstrapCis.mean, color: 'bg-indigo-500' },
+                { label: 'Median Title Length', data: bootstrapCis.median, color: 'bg-emerald-500' },
+              ].map((item) => {
+                const pad = Math.max(0.5, (item.data.ci95High - item.data.ci95Low) * 0.45);
+                const axisMin = item.data.ci95Low - pad;
+                const axisMax = item.data.ci95High + pad;
+                const span = Math.max(0.1, axisMax - axisMin);
+                const leftPct = ((item.data.ci95Low - axisMin) / span) * 100;
+                const widthPct = Math.max(4, ((item.data.ci95High - item.data.ci95Low) / span) * 100);
+                const midPct = ((item.data.estimate - axisMin) / span) * 100;
+
+                return (
+                  <div
+                    key={item.label}
+                    className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 space-y-2.5 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-800 dark:text-slate-200">
+                        {item.label}
+                      </span>
+                      <span className="font-mono tabular-nums font-bold text-slate-900 dark:text-slate-100">
+                        {item.data.estimate.toFixed(2)} chars
+                      </span>
+                    </div>
+
+                    <div className="relative h-5 flex items-center">
+                      <div className="w-full h-1 rounded-full bg-slate-200 dark:bg-slate-800" />
+                      <div
+                        className={`absolute h-2.5 rounded-full opacity-80 ${item.color}`}
+                        style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                      />
+                      <div
+                        className="absolute w-2.5 h-4 rounded-sm bg-slate-900 dark:bg-white -translate-x-1/2"
+                        style={{ left: `${midPct}%` }}
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400">
+                      <span>
+                        95% CI: [{item.data.ci95Low.toFixed(2)}, {item.data.ci95High.toFixed(2)}]
+                      </span>
+                      <span>SE = {item.data.seBootstrap.toFixed(3)}</span>
+                    </div>
+                  </div>
+                );
+              })}
+
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                Non-parametric bootstrap intervals make no normality assumption and stay exact for
+                skewed title distributions.
+              </p>
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Outlier Detection Details (Filterable + Exportable) */}
       {filteredStats && (
@@ -681,6 +850,102 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                 </tbody>
               </table>
             </div>
+          </div>
+        )}
+
+        {/* Multiple OLS Regression predicting log10(outcome + 1) */}
+        {outcomeCorrelation.hasOutcomes && regression && (
+          <div className="surface-card rounded-xl p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800/80">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Multiple Regression: Length &amp; Patterns Predicting log10({regression.outcomeLabel} + 1)
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Controls for all active features simultaneously (OLS, n ={' '}
+                  {regression.n.toLocaleString()}). Observational association only, not causal.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums text-[11px]">
+                <span className="px-2.5 py-1 rounded-md bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                  R² = {regression.rSquared.toFixed(3)}
+                </span>
+                <span className="px-2.5 py-1 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
+                  Adj R² = {regression.adjustedRSquared.toFixed(3)}
+                </span>
+                <span className="px-2.5 py-1 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
+                  F = {regression.fStatistic.toFixed(2)} (p = {formatPValue(regression.fPValue)})
+                </span>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-lg">
+              <table className="w-full text-xs">
+                <thead className="bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                  <tr>
+                    <th className="py-2.5 px-3 text-left font-medium">Predictor</th>
+                    <th className="py-2.5 px-3 text-right font-medium">Coef (log10)</th>
+                    <th className="py-2.5 px-3 text-right font-medium">Est. % Diff</th>
+                    <th className="py-2.5 px-3 text-right font-medium">Std. Err</th>
+                    <th className="py-2.5 px-3 text-right font-medium">t-Stat</th>
+                    <th className="py-2.5 px-3 text-right font-medium">p-value</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 font-mono tabular-nums">
+                  {regression.coefficients.map((coef) => (
+                    <tr key={coef.id}>
+                      <td className="py-2.5 px-3 font-sans font-medium text-slate-900 dark:text-slate-100">
+                        {coef.label}
+                      </td>
+                      <td className="py-2.5 px-3 text-right text-slate-800 dark:text-slate-200">
+                        {coef.estimate >= 0 ? '+' : ''}
+                        {coef.estimate.toFixed(4)}
+                      </td>
+                      <td
+                        className={`py-2.5 px-3 text-right font-semibold ${
+                          coef.pctImpact === null
+                            ? 'text-slate-400'
+                            : coef.significant05
+                              ? coef.pctImpact >= 0
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : 'text-rose-600 dark:text-rose-400'
+                              : 'text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        {coef.pctImpact !== null
+                          ? `${coef.pctImpact >= 0 ? '+' : ''}${coef.pctImpact.toFixed(1)}%`
+                          : '—'}
+                      </td>
+                      <td className="py-2.5 px-3 text-right text-slate-500 dark:text-slate-400">
+                        {coef.stdError.toFixed(4)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right text-slate-700 dark:text-slate-300">
+                        {coef.tStatistic.toFixed(2)}
+                      </td>
+                      <td
+                        className={`py-2.5 px-3 text-right ${
+                          coef.significant05
+                            ? 'font-semibold text-indigo-600 dark:text-indigo-400'
+                            : 'text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        {formatPValue(coef.pValue)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              {regression.interpretation}
+              {regression.omittedPredictors.length > 0 && (
+                <span className="text-slate-400 dark:text-slate-500">
+                  {' '}
+                  Omitted rare/constant predictors: {regression.omittedPredictors.join(', ')}.
+                </span>
+              )}
+            </p>
           </div>
         )}
       </section>

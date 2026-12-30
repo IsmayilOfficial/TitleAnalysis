@@ -287,6 +287,101 @@ async function startServer() {
     }
   });
 
+  app.post('/api/brainstorm', async (req, res) => {
+    const body = req.body as {
+      topic?: unknown;
+      datasetName?: unknown;
+      iqrRange?: unknown;
+      topKeywords?: unknown;
+      topPatterns?: unknown;
+    };
+
+    if (typeof body?.topic !== 'string' || body.topic.trim().length === 0) {
+      res.status(400).json({ error: 'Please enter a topic or working draft title.' });
+      return;
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error:
+          'AI Title Brainstormer requires GEMINI_API_KEY in Settings > Secrets.',
+        code: 'MISSING_API_KEY',
+      });
+      return;
+    }
+
+    const topic = body.topic.trim().slice(0, 300);
+    const systemInstruction = [
+      'You are an editorial YouTube title strategist inside TitleAnalysis Studio.',
+      'Generate exactly 5 crisp, varied, non-clickbait YouTube title candidates for the given topic.',
+      'Rules:',
+      '1. Ground your rationales strictly in the provided dataset IQR length range, topKeywords, and topPatterns.',
+      '2. Aim most titles within or near the provided IQR range (and keep all titles well under 100 chars, highlighting mobile-safe hooks inside the first 50 chars).',
+      '3. Never guarantee views, CTR, or virality; refer to pattern median differences as observational tendencies.',
+      '4. Vary angles across the 5 suggestions (e.g., Curiosity, Numeric/List, How-To, Split Hook, Direct Value).',
+    ].join('\n');
+
+    try {
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: JSON.stringify(
+          {
+            topic,
+            datasetName: typeof body.datasetName === 'string' ? body.datasetName : 'Active Dataset',
+            iqrRange: body.iqrRange ?? null,
+            topKeywords: Array.isArray(body.topKeywords) ? body.topKeywords.slice(0, 10) : [],
+            topPatterns: Array.isArray(body.topPatterns) ? body.topPatterns.slice(0, 7) : [],
+          },
+          null,
+          2,
+        ),
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              suggestions: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    title: { type: Type.STRING },
+                    angle: { type: Type.STRING },
+                    patternsUsed: {
+                      type: Type.ARRAY,
+                      items: { type: Type.STRING },
+                    },
+                    rationale: { type: Type.STRING },
+                  },
+                  required: ['title', 'angle', 'patternsUsed', 'rationale'],
+                },
+              },
+            },
+            required: ['suggestions'],
+          },
+        },
+      });
+
+      const parsed = JSON.parse(response.text ?? '{}') as {
+        suggestions?: Array<{
+          title: string;
+          angle: string;
+          patternsUsed: string[];
+          rationale: string;
+        }>;
+      };
+      res.json({
+        suggestions: Array.isArray(parsed.suggestions) ? parsed.suggestions.slice(0, 5) : [],
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Unexpected error generating title ideas.';
+      res.status(502).json({ error: `AI brainstorm request failed: ${message}` });
+    }
+  });
+
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({

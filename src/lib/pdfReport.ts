@@ -8,6 +8,7 @@ import {
   ReadabilityAnalysis,
   SingleTitleAnalysis,
   TitleScoreBreakdown,
+  TrendAnalysisResult,
 } from '../types/analysis';
 import { computeGaussianKde } from './titleAnalysis';
 import {
@@ -22,8 +23,10 @@ export interface PdfSectionOptions {
   histogramChart: boolean;
   percentiles: boolean;
   bins: boolean;
+  trendChart: boolean;
   outcomeCorrelation: boolean;
   outcomeScatterChart: boolean;
+  patternOutcomeImpact: boolean;
   keywords: boolean;
   variations: boolean;
   comparisonMatrix: boolean;
@@ -36,8 +39,10 @@ export const DEFAULT_PDF_SECTIONS: PdfSectionOptions = {
   histogramChart: true,
   percentiles: true,
   bins: true,
+  trendChart: true,
   outcomeCorrelation: true,
   outcomeScatterChart: true,
+  patternOutcomeImpact: true,
   keywords: true,
   variations: true,
   comparisonMatrix: true,
@@ -50,6 +55,7 @@ export interface PdfReportInput {
   bins: HistogramBin[];
   keywordIntel: KeywordIntelligenceResult | null;
   outcomeCorrelation?: OutcomeCorrelationResult | null;
+  trendAnalysis?: TrendAnalysisResult | null;
   scoredVariations: Array<{
     analysis: SingleTitleAnalysis;
     readability: ReadabilityAnalysis;
@@ -332,6 +338,167 @@ function renderHistogramKdePngDataUrl(
     ctx.fillStyle = '#475569';
     ctx.fillText(item.label, lx + 25, 24);
     lx += item.kind === 'box' ? 115 : 110;
+  }
+
+  return canvas.toDataURL('image/png');
+}
+
+/**
+ * Renders a print-ready high-DPI PNG of the Temporal Trend Time-Series chart
+ * (period mean length + 3-period moving average).
+ */
+function renderTrendChartPngDataUrl(
+  trend: TrendAnalysisResult,
+): string | null {
+  if (typeof document === 'undefined' || !trend.hasDates || trend.buckets.length < 2) {
+    return null;
+  }
+
+  const width = 1200;
+  const height = 420;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, width, height);
+  ctx.strokeStyle = '#e2e8f0';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(1, 1, width - 2, height - 2);
+
+  const margin = { top: 52, right: 34, bottom: 72, left: 82 };
+  const plotW = width - margin.left - margin.right;
+  const plotH = height - margin.top - margin.bottom;
+
+  const vals = trend.buckets.flatMap((b) =>
+    b.movingAverageMean !== null ? [b.meanLength, b.movingAverageMean] : [b.meanLength],
+  );
+  const yMinRaw = Math.min(...vals);
+  const yMaxRaw = Math.max(...vals);
+  const yPad = Math.max(2, (yMaxRaw - yMinRaw) * 0.2);
+  const domY0 = Math.max(0, yMinRaw - yPad);
+  const domY1 = yMaxRaw + yPad;
+  const ySpan = Math.max(1, domY1 - domY0);
+
+  const n = trend.buckets.length;
+  const xScale = (idx: number) =>
+    margin.left + (n > 1 ? (idx / (n - 1)) * plotW : plotW / 2);
+  const yScale = (v: number) => margin.top + plotH - ((v - domY0) / ySpan) * plotH;
+
+  // Gridlines & Y labels
+  ctx.font = '500 16px Helvetica, Arial, sans-serif';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  for (let i = 0; i <= 4; i++) {
+    const val = domY0 + (ySpan * i) / 4;
+    const py = yScale(val);
+    ctx.beginPath();
+    ctx.strokeStyle = i === 0 ? '#94a3b8' : '#e2e8f0';
+    ctx.lineWidth = i === 0 ? 1.5 : 1;
+    if (i > 0) ctx.setLineDash([5, 5]);
+    else ctx.setLineDash([]);
+    ctx.moveTo(margin.left, py);
+    ctx.lineTo(width - margin.right, py);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#64748b';
+    ctx.fillText(val.toFixed(1), margin.left - 12, py);
+  }
+
+  // Mean Length line
+  ctx.beginPath();
+  trend.buckets.forEach((b, idx) => {
+    const px = xScale(idx);
+    const py = yScale(b.meanLength);
+    if (idx === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  });
+  ctx.strokeStyle = '#4f46e5';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  // Points
+  trend.buckets.forEach((b, idx) => {
+    const px = xScale(idx);
+    const py = yScale(b.meanLength);
+    ctx.beginPath();
+    ctx.arc(px, py, 4.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#4f46e5';
+    ctx.fill();
+  });
+
+  // Moving Average line
+  const hasMa = trend.buckets.some((b) => b.movingAverageMean !== null);
+  if (hasMa) {
+    ctx.beginPath();
+    let started = false;
+    trend.buckets.forEach((b, idx) => {
+      if (b.movingAverageMean === null) return;
+      const px = xScale(idx);
+      const py = yScale(b.movingAverageMean);
+      if (!started) {
+        ctx.moveTo(px, py);
+        started = true;
+      } else {
+        ctx.lineTo(px, py);
+      }
+    });
+    ctx.strokeStyle = '#059669';
+    ctx.lineWidth = 2.8;
+    ctx.setLineDash([7, 4]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // X labels (up to 7 evenly spaced)
+  ctx.font = '500 14px Helvetica, Arial, sans-serif';
+  ctx.fillStyle = '#64748b';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  const step = Math.max(1, Math.ceil(n / 7));
+  for (let i = 0; i < n; i += step) {
+    ctx.fillText(sanitizePdfText(trend.buckets[i].label), xScale(i), margin.top + plotH + 12);
+  }
+  if ((n - 1) % step !== 0) {
+    ctx.fillText(sanitizePdfText(trend.buckets[n - 1].label), xScale(n - 1), margin.top + plotH + 12);
+  }
+
+  // Header & Legend
+  ctx.font = '600 17px Helvetica, Arial, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#1e293b';
+  ctx.fillText(
+    `Temporal Mean Title Length (${trend.granularity === 'day' ? 'Daily' : 'Monthly'}, ${trend.buckets.length} periods)`,
+    margin.left,
+    24,
+  );
+
+  let lx = width - margin.right - 290;
+  ctx.font = '500 15px Helvetica, Arial, sans-serif';
+  ctx.beginPath();
+  ctx.strokeStyle = '#4f46e5';
+  ctx.lineWidth = 3;
+  ctx.moveTo(lx, 24);
+  ctx.lineTo(lx + 24, 24);
+  ctx.stroke();
+  ctx.fillStyle = '#475569';
+  ctx.fillText('Period Mean', lx + 30, 24);
+
+  if (hasMa) {
+    lx += 140;
+    ctx.beginPath();
+    ctx.strokeStyle = '#059669';
+    ctx.lineWidth = 2.8;
+    ctx.setLineDash([6, 4]);
+    ctx.moveTo(lx, 24);
+    ctx.lineTo(lx + 24, 24);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#475569';
+    ctx.fillText('3-Period MA', lx + 30, 24);
   }
 
   return canvas.toDataURL('image/png');
@@ -851,6 +1018,22 @@ export function buildStatisticalPdfDocument(input: PdfReportInput): jsPDF {
     y = getLastTableY(doc, y + 40) + 8;
   }
 
+  // Temporal Trend Chart PNG (when dates exist)
+  if (sections.trendChart && input.trendAnalysis?.hasDates) {
+    const trendPng = renderTrendChartPngDataUrl(input.trendAnalysis);
+    if (trendPng) {
+      y = ensureRoom(doc, y, 78);
+      y = drawSectionHeading(
+        doc,
+        `${sectionNum}. Temporal Title-Length Trend (${input.trendAnalysis.datedCount.toLocaleString()} Dated Titles)`,
+        y,
+      );
+      sectionNum++;
+      doc.addImage(trendPng, 'PNG', 14, y, 182, 63.7);
+      y += 70;
+    }
+  }
+
   // Outcome Scatter Plot PNG (when outcome data exists)
   if (sections.outcomeScatterChart && outcomeCorrelation?.hasOutcomes) {
     const scatter = renderOutcomeScatterPngDataUrl(outcomeCorrelation);
@@ -963,6 +1146,65 @@ export function buildStatisticalPdfDocument(input: PdfReportInput): jsPDF {
     y = ensureRoom(doc, y, wrappedInterp.length * 3.8 + 4);
     doc.text(wrappedInterp, 14, y);
     y += wrappedInterp.length * 3.8 + 6;
+  }
+
+  // Structural Pattern Outcome Impact Table (With vs. Without)
+  if (
+    sections.patternOutcomeImpact &&
+    outcomeCorrelation?.hasOutcomes &&
+    keywordIntel &&
+    keywordIntel.patterns.some((p) => p.withOutcomeCount > 0)
+  ) {
+    y = drawSectionHeading(
+      doc,
+      `${sectionNum}. Structural Pattern Outcome Impact (${outcomeCorrelation.outcomeLabel})`,
+      y,
+    );
+    sectionNum++;
+
+    const impactRows = keywordIntel.patterns.map((p) => [
+      sanitizePdfText(p.label),
+      p.withOutcomeCount.toLocaleString(),
+      p.withMedianOutcome !== null ? formatOutcomeCompact(p.withMedianOutcome) : '-',
+      p.withoutMedianOutcome !== null ? formatOutcomeCompact(p.withoutMedianOutcome) : '-',
+      p.medianDiffPct !== null
+        ? `${p.medianDiffPct >= 0 ? '+' : ''}${p.medianDiffPct.toFixed(1)}%`
+        : '-',
+      p.withMeanOutcome !== null ? formatOutcomeCompact(p.withMeanOutcome) : '-',
+      p.withoutMeanOutcome !== null ? formatOutcomeCompact(p.withoutMeanOutcome) : '-',
+      p.outcomePValue !== null
+        ? formatPValue(p.outcomePValue)
+        : p.withOutcomeCount < 3
+          ? 'n < 3'
+          : '-',
+    ]);
+
+    autoTable(doc, {
+      startY: y,
+      margin: { left: 14, right: 14 },
+      head: [
+        [
+          'Pattern',
+          'With (n)',
+          'With Med',
+          'W/o Med',
+          'Med Diff',
+          'With Mean',
+          'W/o Mean',
+          'MWU p',
+        ],
+      ],
+      body: impactRows,
+      theme: 'striped',
+      styles: { fontSize: 7.4, cellPadding: 2, textColor: [30, 41, 59] },
+      headStyles: {
+        fillColor: [5, 150, 105],
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+      },
+    });
+
+    y = getLastTableY(doc, y + 32) + 8;
   }
 
   // Keyword Intelligence & Structural Patterns (if real text records exist)

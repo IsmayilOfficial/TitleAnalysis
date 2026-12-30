@@ -40,7 +40,7 @@ export interface TwoSampleComparisonResult {
 /**
  * Lanczos approximation for ln(Gamma(z)) for z > 0.
  */
-function logGamma(z: number): number {
+export function logGamma(z: number): number {
   const coeffs = [
     676.5203681218851,
     -1259.1392167224028,
@@ -115,7 +115,7 @@ function betaContinuedFraction(a: number, b: number, x: number): number {
 /**
  * Regularized incomplete beta function I_x(a, b).
  */
-function regularizedIncompleteBeta(a: number, b: number, x: number): number {
+export function regularizedIncompleteBeta(a: number, b: number, x: number): number {
   if (x <= 0) return 0;
   if (x >= 1) return 1;
 
@@ -191,7 +191,7 @@ function erfc(x: number): number {
   return x >= 0 ? ans : 2 - ans;
 }
 
-function normalTwoTailedPValue(z: number): number {
+export function normalTwoTailedPValue(z: number): number {
   if (!Number.isFinite(z)) return 1;
   return Math.max(0, Math.min(1, erfc(Math.abs(z) / Math.SQRT2)));
 }

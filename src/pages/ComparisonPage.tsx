@@ -4,6 +4,7 @@ import { DatasetEntry, FullStats } from '../types/analysis';
 import { computeFullStats } from '../lib/titleAnalysis';
 import { exportMultiDatasetComparisonCsv } from '../lib/exportUtils';
 import { compareTwoSamples, formatPValue } from '../lib/twoSampleTests';
+import { runMultiGroupOmnibusTests } from '../lib/advancedStats';
 import { MultiDatasetOverlayChart } from '../components/charts/MultiDatasetOverlayChart';
 
 const COMPARISON_PALETTE = [
@@ -80,6 +81,16 @@ export const ComparisonPage: React.FC<ComparisonPageProps> = ({
       ),
     );
   }, [comparedEntries, primary]);
+
+  const omnibusResult = useMemo(() => {
+    if (comparedEntries.length < 3) return null;
+    return runMultiGroupOmnibusTests(
+      comparedEntries.map((entry) => ({
+        name: entry.dataset.name,
+        values: entry.dataset.lengths,
+      })),
+    );
+  }, [comparedEntries]);
 
   const summaryObservations = useMemo(() => {
     if (comparedEntries.length < 2 || !primary) return [];
@@ -512,6 +523,101 @@ export const ComparisonPage: React.FC<ComparisonPageProps> = ({
               );
             })}
           </div>
+        </section>
+      )}
+
+      {/* Multi-Group Omnibus Tests (3+ Datasets): One-Way ANOVA & Kruskal-Wallis H */}
+      {omnibusResult && omnibusResult.anova && omnibusResult.kruskalWallis && (
+        <section className="surface-card rounded-xl p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800/80">
+            <div>
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                Multi-Group Omnibus Tests ({omnibusResult.anova.kGroups} Datasets)
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Simultaneous check for any difference across all selected datasets before reading
+                pairwise tests (N = {omnibusResult.anova.totalN.toLocaleString()}).
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/50 p-4 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-slate-800 dark:text-slate-200">
+                  One-Way ANOVA (Parametric)
+                </span>
+                <span
+                  className={`font-mono text-[11px] font-semibold ${
+                    omnibusResult.anova.significant05
+                      ? 'text-indigo-600 dark:text-indigo-400'
+                      : 'text-slate-500'
+                  }`}
+                >
+                  {omnibusResult.anova.significant05 ? 'p < 0.05' : 'Not sig.'}
+                </span>
+              </div>
+              <dl className="grid grid-cols-2 gap-y-1.5 font-mono tabular-nums text-[11px]">
+                <dt className="font-sans text-slate-500">F statistic</dt>
+                <dd className="text-right font-semibold text-slate-900 dark:text-slate-100">
+                  {omnibusResult.anova.fStatistic.toFixed(3)}
+                </dd>
+                <dt className="font-sans text-slate-500">Degrees of freedom</dt>
+                <dd className="text-right text-slate-800 dark:text-slate-200">
+                  ({omnibusResult.anova.dfBetween}, {omnibusResult.anova.dfWithin.toLocaleString()})
+                </dd>
+                <dt className="font-sans text-slate-500">p-value</dt>
+                <dd className="text-right font-semibold text-slate-900 dark:text-slate-100">
+                  {formatPValue(omnibusResult.anova.pValue)}
+                </dd>
+                <dt className="font-sans text-slate-500">Effect size (η² / ω²)</dt>
+                <dd className="text-right text-slate-800 dark:text-slate-200">
+                  {omnibusResult.anova.etaSquared.toFixed(3)} /{' '}
+                  {omnibusResult.anova.omegaSquared.toFixed(3)}
+                </dd>
+              </dl>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/50 p-4 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-slate-800 dark:text-slate-200">
+                  Kruskal-Wallis H (Non-Parametric)
+                </span>
+                <span
+                  className={`font-mono text-[11px] font-semibold ${
+                    omnibusResult.kruskalWallis.significant05
+                      ? 'text-indigo-600 dark:text-indigo-400'
+                      : 'text-slate-500'
+                  }`}
+                >
+                  {omnibusResult.kruskalWallis.significant05 ? 'p < 0.05' : 'Not sig.'}
+                </span>
+              </div>
+              <dl className="grid grid-cols-2 gap-y-1.5 font-mono tabular-nums text-[11px]">
+                <dt className="font-sans text-slate-500">H statistic</dt>
+                <dd className="text-right font-semibold text-slate-900 dark:text-slate-100">
+                  {omnibusResult.kruskalWallis.hStatistic.toFixed(3)}
+                </dd>
+                <dt className="font-sans text-slate-500">Degrees of freedom</dt>
+                <dd className="text-right text-slate-800 dark:text-slate-200">
+                  {omnibusResult.kruskalWallis.df}
+                </dd>
+                <dt className="font-sans text-slate-500">p-value</dt>
+                <dd className="text-right font-semibold text-slate-900 dark:text-slate-100">
+                  {formatPValue(omnibusResult.kruskalWallis.pValue)}
+                </dd>
+                <dt className="font-sans text-slate-500">Effect size (ε²)</dt>
+                <dd className="text-right text-slate-800 dark:text-slate-200">
+                  {omnibusResult.kruskalWallis.epsilonSquared.toFixed(3)}
+                  {omnibusResult.kruskalWallis.tieCorrected ? ' (tie-corr.)' : ''}
+                </dd>
+              </dl>
+            </div>
+          </div>
+
+          <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+            {omnibusResult.interpretation}
+          </p>
         </section>
       )}
 

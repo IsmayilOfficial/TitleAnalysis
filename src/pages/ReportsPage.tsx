@@ -22,6 +22,7 @@ import {
 } from '../lib/titleAnalysis';
 import { analyzeKeywordIntelligence } from '../lib/keywordIntelligence';
 import { analyzeOutcomeCorrelation } from '../lib/outcomeCorrelation';
+import { analyzeTrends } from '../lib/trendAnalysis';
 import { analyzeReadability, scoreTitleWithConfig } from '../lib/titleScoring';
 import {
   exportHistogramBinsCsv,
@@ -129,6 +130,11 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
     [dataset.records, dataset.quality.outcomeColumn],
   );
 
+  const trendAnalysis = useMemo(
+    () => analyzeTrends(dataset.records),
+    [dataset.records],
+  );
+
   const generatedTimestamp = useMemo(() => new Date().toLocaleString(), []);
 
   const togglePdfSection = (key: keyof PdfSectionOptions) => {
@@ -147,6 +153,12 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
     { key: 'percentiles', label: 'Percentile Table', available: true },
     { key: 'bins', label: 'Distribution Bins Table', available: bins.length > 0 },
     {
+      key: 'trendChart',
+      label: 'Temporal Trend Chart PNG',
+      available: trendAnalysis.hasDates && trendAnalysis.buckets.length >= 2,
+      hint: 'Requires date column',
+    },
+    {
       key: 'outcomeScatterChart',
       label: 'Outcome Scatter Plot PNG',
       available: outcomeCorrelation.hasOutcomes,
@@ -156,6 +168,16 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       key: 'outcomeCorrelation',
       label: 'Correlation & Bucket Summary',
       available: outcomeCorrelation.hasOutcomes,
+      hint: 'Requires views/outcome column',
+    },
+    {
+      key: 'patternOutcomeImpact',
+      label: 'Pattern Outcome Impact Table',
+      available: Boolean(
+        outcomeCorrelation.hasOutcomes &&
+          keywordIntel &&
+          keywordIntel.patterns.some((p) => p.withOutcomeCount > 0),
+      ),
       hint: 'Requires views/outcome column',
     },
     {
@@ -231,6 +253,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                   bins,
                   keywordIntel,
                   outcomeCorrelation,
+                  trendAnalysis,
                   scoredVariations,
                   comparisonEntries,
                   sections: pdfSections,
@@ -290,8 +313,10 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                       histogramChart: true,
                       percentiles: true,
                       bins: false,
+                      trendChart: false,
                       outcomeCorrelation: false,
                       outcomeScatterChart: false,
+                      patternOutcomeImpact: false,
                       keywords: false,
                       variations: false,
                       comparisonMatrix: false,

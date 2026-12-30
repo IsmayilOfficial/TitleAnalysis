@@ -30,6 +30,8 @@ import { exportScoredVariationsCsv } from '../lib/exportUtils';
 import { DEFAULT_SCORING_WEIGHTS } from '../lib/storage';
 import { HistogramChart } from '../components/charts/HistogramChart';
 import { YouTubePreviewCard } from '../components/studio/YouTubePreviewCard';
+import { OutcomeBenchmarkCard } from '../components/studio/OutcomeBenchmarkCard';
+import { TitleBrainstormerCard } from '../components/studio/TitleBrainstormerCard';
 import { TitleFixChecklist } from '../components/studio/TitleFixChecklist';
 import { AbPreviewCard } from '../components/studio/AbPreviewCard';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
@@ -496,10 +498,24 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
         />
       </section>
 
-      {/* Live YouTube Desktop & Mobile Truncation Previews */}
+      {/* Live Pixel-Width Multi-Platform Previews */}
       <YouTubePreviewCard
         title={draftTitle}
         datasetMedian={stats?.median ?? null}
+      />
+
+      {/* Similar-Title Outcome Benchmarks */}
+      <OutcomeBenchmarkCard title={draftTitle} dataset={dataset} />
+
+      {/* Pattern-Grounded AI Title Brainstormer */}
+      <TitleBrainstormerCard
+        draftTitle={draftTitle}
+        datasetName={dataset.name}
+        stats={stats}
+        keywordIntel={keywordIntel}
+        onUseDraft={onDraftTitleChange}
+        onAddVariation={onAddVariation}
+        onNotify={onNotify}
       />
 
       {/* Transparent Title Intelligence Scoring + Readability */}
