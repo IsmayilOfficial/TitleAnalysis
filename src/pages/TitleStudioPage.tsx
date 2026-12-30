@@ -39,6 +39,7 @@ import { HistogramChart } from '../components/charts/HistogramChart';
 import { YouTubePreviewCard } from '../components/studio/YouTubePreviewCard';
 import { OutcomeBenchmarkCard } from '../components/studio/OutcomeBenchmarkCard';
 import { TitleBrainstormerCard } from '../components/studio/TitleBrainstormerCard';
+import { PatternVariationGeneratorCard } from '../components/studio/PatternVariationGeneratorCard';
 import { TitleFixChecklist } from '../components/studio/TitleFixChecklist';
 import { AbPreviewCard } from '../components/studio/AbPreviewCard';
 import { AbExperimentTrackerCard } from '../components/studio/AbExperimentTrackerCard';
@@ -612,6 +613,19 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
           </div>
         )}
       </section>
+
+      {/* Instant Auto-Generate Variations from High-Performing Patterns */}
+      <PatternVariationGeneratorCard
+        draftTitle={draftTitle}
+        dataset={dataset}
+        stats={stats}
+        keywordIntel={keywordIntel}
+        weights={scoringWeights}
+        onUseDraft={onDraftTitleChange}
+        onAddVariation={onAddVariation}
+        onAddVariationsBulk={onAddVariationsBulk}
+        onNotify={onNotify}
+      />
 
       {/* Pattern-Grounded AI Title Brainstormer */}
       <TitleBrainstormerCard
