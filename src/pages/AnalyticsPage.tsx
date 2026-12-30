@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Activity, Calendar, Download, Search, TrendingUp } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Activity, Calendar, Download, PenTool, Search, TrendingUp } from 'lucide-react';
 import { DatasetEntry, FullStats, PageId } from '../types/analysis';
 import { computeFullStats } from '../lib/titleAnalysis';
 import { analyzeTrends } from '../lib/trendAnalysis';
@@ -13,6 +13,10 @@ import {
 import { formatPValue } from '../lib/twoSampleTests';
 import { exportOutliersCsv, exportSampleYouTubeCsv } from '../lib/exportUtils';
 import { HistogramChart } from '../components/charts/HistogramChart';
+import {
+  BinDrillDownPanel,
+  SelectedHistogramBin,
+} from '../components/charts/BinDrillDownPanel';
 import { BoxPlotChart } from '../components/charts/BoxPlotChart';
 import { EcdfChart } from '../components/charts/EcdfChart';
 import { QqPlotChart } from '../components/charts/QqPlotChart';
@@ -33,6 +37,7 @@ interface AnalyticsPageProps {
   onToggleKde: () => void;
   showMarkers: boolean;
   onToggleMarkers: () => void;
+  onSendTitleToStudio: (title: string) => void;
   onNavigate?: (page: PageId) => void;
   onNotify: (type: 'success' | 'error' | 'info', title: string, description?: string) => void;
 }
@@ -49,6 +54,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
   onToggleKde,
   showMarkers,
   onToggleMarkers,
+  onSendTitleToStudio,
   onNavigate,
   onNotify,
 }) => {
@@ -57,10 +63,23 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
   const [maxFilter, setMaxFilter] = useState<string>('');
   const [outlierSideFilter, setOutlierSideFilter] = useState<'all' | 'low' | 'high'>('all');
   const [outlierSearch, setOutlierSearch] = useState('');
+  const [selectedBin, setSelectedBin] = useState<SelectedHistogramBin | null>(null);
+  const outlierTableRef = useRef<HTMLDivElement | null>(null);
   const [compareDatasetId, setCompareDatasetId] = useState<string>(() => {
     const other = datasets.find((d) => d.id !== dataset.id);
     return other ? other.id : dataset.id;
   });
+
+  useEffect(() => {
+    setSelectedBin(null);
+  }, [dataset.id, binCount, minFilter, maxFilter]);
+
+  const jumpToOutliers = (side: 'all' | 'low' | 'high') => {
+    setOutlierSideFilter(side);
+    setTimeout(() => {
+      outlierTableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 20);
+  };
 
   const filteredLengths = useMemo(() => {
     const minVal = minFilter.trim() === '' ? -Infinity : Number(minFilter);
@@ -240,7 +259,31 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
             onTogglePercentileLines={() => setShowPercentileLines((v) => !v)}
             percentiles={filteredStats?.percentiles ?? []}
             title="Histogram & Density Overlay"
+            selectedBinIndex={selectedBin?.index ?? null}
+            onSelectBin={(bin, isLast) =>
+              setSelectedBin((prev) =>
+                prev?.index === bin.index
+                  ? null
+                  : {
+                      index: bin.index,
+                      x0: bin.x0,
+                      x1: bin.x1,
+                      count: bin.count,
+                      percentage: bin.percentage,
+                      isLast,
+                    },
+              )
+            }
           />
+          {selectedBin && (
+            <BinDrillDownPanel
+              dataset={dataset}
+              selectedBin={selectedBin}
+              onClose={() => setSelectedBin(null)}
+              onSendTitleToStudio={onSendTitleToStudio}
+              onNavigate={onNavigate}
+            />
+          )}
         </div>
 
         <div className="xl:col-span-4">
@@ -409,19 +452,58 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
               <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
                 Outlier Detection (Tukey 1.5×IQR Rule)
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Lower fence:{' '}
-                <span className="font-mono tabular-nums font-medium">
-                  {filteredStats.outliers.lowerFence.toFixed(1)}
-                </span>{' '}
-                · Upper fence:{' '}
-                <span className="font-mono tabular-nums font-medium">
-                  {filteredStats.outliers.upperFence.toFixed(1)}
-                </span>{' '}
-                · Lower: {filteredStats.outliers.lowerOutlierCount.toLocaleString()} · Upper:{' '}
-                {filteredStats.outliers.upperOutlierCount.toLocaleString()} (
-                {filteredStats.outliers.outlierPercentage.toFixed(2)}%)
-              </p>
+              <div className="text-xs text-slate-500 dark:text-slate-400 mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span>
+                  Lower fence:{' '}
+                  <span className="font-mono tabular-nums font-medium">
+                    {filteredStats.outliers.lowerFence.toFixed(1)}
+                  </span>
+                </span>
+                <span>·</span>
+                <span>
+                  Upper fence:{' '}
+                  <span className="font-mono tabular-nums font-medium">
+                    {filteredStats.outliers.upperFence.toFixed(1)}
+                  </span>
+                </span>
+                <span>·</span>
+                <button
+                  type="button"
+                  onClick={() => jumpToOutliers('low')}
+                  className={`font-mono tabular-nums underline-offset-2 hover:underline cursor-pointer ${
+                    outlierSideFilter === 'low'
+                      ? 'font-semibold text-amber-700 dark:text-amber-300 underline'
+                      : 'text-amber-600 dark:text-amber-400'
+                  }`}
+                >
+                  Lower: {filteredStats.outliers.lowerOutlierCount.toLocaleString()}
+                </button>
+                <span>·</span>
+                <button
+                  type="button"
+                  onClick={() => jumpToOutliers('high')}
+                  className={`font-mono tabular-nums underline-offset-2 hover:underline cursor-pointer ${
+                    outlierSideFilter === 'high'
+                      ? 'font-semibold text-rose-700 dark:text-rose-300 underline'
+                      : 'text-rose-600 dark:text-rose-400'
+                  }`}
+                >
+                  Upper: {filteredStats.outliers.upperOutlierCount.toLocaleString()}
+                </button>
+                <span>·</span>
+                <button
+                  type="button"
+                  onClick={() => jumpToOutliers('all')}
+                  className={`font-mono tabular-nums underline-offset-2 hover:underline cursor-pointer ${
+                    outlierSideFilter === 'all'
+                      ? 'font-semibold text-indigo-700 dark:text-indigo-300 underline'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  Total: {filteredStats.outliers.totalOutlierCount.toLocaleString()} (
+                  {filteredStats.outliers.outlierPercentage.toFixed(2)}%)
+                </button>
+              </div>
             </div>
 
             {dataset.records.length > 0 && (
@@ -479,7 +561,10 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
               </div>
 
               {allOutlierRecords.length > 0 ? (
-                <div className="mt-3 overflow-x-auto max-h-80 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded-lg">
+                <div
+                  ref={outlierTableRef}
+                  className="mt-3 overflow-x-auto max-h-80 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded-lg"
+                >
                   <table className="w-full text-xs">
                     <thead className="bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 sticky top-0">
                       <tr className="text-slate-500 dark:text-slate-400">
@@ -487,6 +572,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                         <th className="py-2 px-3 text-right font-medium w-20">Length</th>
                         <th className="py-2 px-3 text-right font-medium w-24">Deviation</th>
                         <th className="py-2 px-3 text-right font-medium w-20">Side</th>
+                        <th className="py-2 px-3 text-right font-medium w-20">Action</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
@@ -496,7 +582,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                           ? filteredStats.outliers.lowerFence - rec.length
                           : rec.length - filteredStats.outliers.upperFence;
                         return (
-                          <tr key={rec.id}>
+                          <tr key={rec.id} data-outlier-side={isLow ? 'low' : 'high'}>
                             <td className="py-2 px-3 text-slate-800 dark:text-slate-200 max-w-lg truncate">
                               {rec.title}
                             </td>
@@ -514,6 +600,19 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                               }`}
                             >
                               {isLow ? 'Short' : 'Long'}
+                            </td>
+                            <td className="py-2 px-3 text-right">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onSendTitleToStudio(rec.title);
+                                  onNavigate?.('title-studio');
+                                }}
+                                className="inline-flex items-center gap-1 font-medium text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer whitespace-nowrap"
+                              >
+                                <PenTool className="w-3 h-3" />
+                                Test
+                              </button>
                             </td>
                           </tr>
                         );
@@ -766,7 +865,13 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
         </div>
 
         {outcomeCorrelation.hasOutcomes && (
-          <OutcomeScatterChart result={outcomeCorrelation} />
+          <OutcomeScatterChart
+            result={outcomeCorrelation}
+            onSendTitleToStudio={(title) => {
+              onSendTitleToStudio(title);
+              onNavigate?.('title-studio');
+            }}
+          />
         )}
 
         {outcomeCorrelation.hasOutcomes && patternOutcomeStats.some((p) => p.withOutcomeCount > 0) && (

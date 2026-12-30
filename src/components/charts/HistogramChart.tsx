@@ -23,6 +23,8 @@ interface HistogramChartProps {
   title?: string;
   subtitle?: string;
   compactControls?: boolean;
+  selectedBinIndex?: number | null;
+  onSelectBin?: (bin: HistogramBin, isLast: boolean) => void;
 }
 
 export const HistogramChart: React.FC<HistogramChartProps> = ({
@@ -42,6 +44,8 @@ export const HistogramChart: React.FC<HistogramChartProps> = ({
   title = 'Title Length Distribution',
   subtitle,
   compactControls = false,
+  selectedBinIndex = null,
+  onSelectBin,
 }) => {
   const [hoveredBin, setHoveredBin] = useState<HistogramBin | null>(null);
   const gradId = useId().replace(/:/g, '');
@@ -296,7 +300,7 @@ export const HistogramChart: React.FC<HistogramChartProps> = ({
               ))}
 
               {/* Histogram Bars */}
-              {bins.map((bin) => {
+              {bins.map((bin, idx) => {
                 const bx0 = xScale(bin.x0);
                 const bx1 = xScale(bin.x1);
                 const gap = bins.length > 25 ? 1 : 2;
@@ -304,7 +308,11 @@ export const HistogramChart: React.FC<HistogramChartProps> = ({
                 const by = yScale(bin);
                 const barH = Math.max(0, margin.top + plotH - by);
                 const isHovered = hoveredBin?.index === bin.index;
-                const isDimmed = hoveredBin !== null && !isHovered;
+                const isSelected = selectedBinIndex === bin.index;
+                const isDimmed =
+                  (hoveredBin !== null && !isHovered && !isSelected) ||
+                  (hoveredBin === null && selectedBinIndex !== null && !isSelected);
+                const isLast = idx === bins.length - 1;
 
                 return (
                   <rect
@@ -314,16 +322,20 @@ export const HistogramChart: React.FC<HistogramChartProps> = ({
                     width={barW}
                     height={barH}
                     rx={2.5}
+                    data-bin-index={bin.index}
                     style={{
                       opacity: isDimmed ? 0.45 : 1,
                     }}
                     className={`transition-all duration-150 cursor-pointer ${
-                      isHovered
-                        ? 'fill-indigo-500 dark:fill-indigo-300'
-                        : 'fill-[#26237a] dark:fill-indigo-500/85'
+                      isSelected
+                        ? 'fill-indigo-600 dark:fill-indigo-400 stroke-amber-500 stroke-2'
+                        : isHovered
+                          ? 'fill-indigo-500 dark:fill-indigo-300'
+                          : 'fill-[#26237a] dark:fill-indigo-500/85'
                     }`}
                     onMouseEnter={() => setHoveredBin(bin)}
                     onMouseLeave={() => setHoveredBin(null)}
+                    onClick={() => onSelectBin?.(bin, isLast)}
                   />
                 );
               })}
@@ -533,8 +545,9 @@ export const HistogramChart: React.FC<HistogramChartProps> = ({
               </div>
             ) : (
               <span>
-                Hover any bar to inspect character range, observed count, and
-                share.
+                {onSelectBin
+                  ? 'Hover to preview or click any bar to inspect matching titles.'
+                  : 'Hover any bar to inspect character range, observed count, and share.'}
               </span>
             )}
             <div className="text-slate-400 dark:text-slate-500">

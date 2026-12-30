@@ -295,6 +295,26 @@ export function App() {
     [pushToast],
   );
 
+  const handleUpdateDataset = useCallback(
+    (updated: DatasetEntry) => {
+      const normalized: DatasetEntry = {
+        ...updated,
+        updatedAt: new Date().toISOString(),
+      };
+      setCustomDatasets((prev) => {
+        const next = prev.map((d) => (d.id === normalized.id ? normalized : d));
+        saveCustomDatasets(next);
+        return next;
+      });
+      saveDatasetToIdb(normalized).then((savedIdb) => {
+        if (!savedIdb) {
+          saveCustomDatasets([normalized]);
+        }
+      });
+    },
+    [],
+  );
+
   const handleRemoveDataset = useCallback(
     (id: string) => {
       setCustomDatasets((prev) => {
@@ -700,6 +720,7 @@ export function App() {
               onToggleMarkers={() => setShowMarkers((v) => !v)}
               onSelectDataset={setActiveDatasetId}
               onTriggerCsvUpload={() => quickCsvInputRef.current?.click()}
+              onSendTitleToStudio={setDraftTitle}
               onNavigate={setActivePage}
             />
           )}
@@ -717,6 +738,7 @@ export function App() {
               onToggleKde={() => setShowKde((v) => !v)}
               showMarkers={showMarkers}
               onToggleMarkers={() => setShowMarkers((v) => !v)}
+              onSendTitleToStudio={setDraftTitle}
               onNavigate={setActivePage}
               onNotify={pushToast}
             />
@@ -793,6 +815,7 @@ export function App() {
               onGlobalSearchChange={setGlobalSearch}
               onSelectDataset={setActiveDatasetId}
               onAddDataset={handleAddDataset}
+              onUpdateDataset={handleUpdateDataset}
               onRemoveDataset={handleRemoveDataset}
               onSendTitleToStudio={setDraftTitle}
               onNavigate={setActivePage}

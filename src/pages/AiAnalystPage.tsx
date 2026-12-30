@@ -24,6 +24,11 @@ import { analyzeTrends } from '../lib/trendAnalysis';
 import { analyzeOutcomeCorrelation } from '../lib/outcomeCorrelation';
 import { computeFullStats } from '../lib/titleAnalysis';
 import { compareTwoSamples } from '../lib/twoSampleTests';
+import {
+  computeBootstrapCIs,
+  computeNormalityAndQqPlot,
+  runPatternOutcomeRegression,
+} from '../lib/advancedStats';
 
 interface AiAnalystPageProps {
   dataset: DatasetEntry;
@@ -102,6 +107,27 @@ export const AiAnalystPage: React.FC<AiAnalystPageProps> = ({
         dataset.quality.outcomeColumn || 'views',
       ),
     [dataset.records, dataset.quality.outcomeColumn],
+  );
+
+  const normality = useMemo(
+    () => computeNormalityAndQqPlot(dataset.lengths),
+    [dataset.lengths],
+  );
+
+  const bootstrapCis = useMemo(
+    () => computeBootstrapCIs(dataset.lengths, 1000),
+    [dataset.lengths],
+  );
+
+  const regression = useMemo(
+    () =>
+      outcomeCorrelation.hasOutcomes
+        ? runPatternOutcomeRegression(
+            dataset.records,
+            dataset.quality.outcomeColumn || 'views',
+          )
+        : null,
+    [dataset.records, dataset.quality.outcomeColumn, outcomeCorrelation.hasOutcomes],
   );
 
   const compareContext = useMemo(() => {
@@ -307,6 +333,48 @@ export const AiAnalystPage: React.FC<AiAnalystPageProps> = ({
             : undefined,
       },
       outcomeSummary,
+      normalitySummary: normality
+        ? {
+            n: normality.n,
+            skewness: Number(normality.skewness.toFixed(3)),
+            excessKurtosis: Number(normality.excessKurtosis.toFixed(3)),
+            jarqueBeraStat: Number(normality.jarqueBeraStat.toFixed(3)),
+            jarqueBeraP: Number(normality.jarqueBeraP.toFixed(6)),
+            andersonDarlingStat: Number(normality.andersonDarlingStat.toFixed(4)),
+            andersonDarlingP: Number(normality.andersonDarlingP.toFixed(6)),
+            isNormal05: normality.isNormal05,
+            verdict: normality.verdict,
+          }
+        : undefined,
+      bootstrapCis: bootstrapCis
+        ? {
+            iterations: bootstrapCis.iterations,
+            meanEstimate: Number(bootstrapCis.mean.estimate.toFixed(2)),
+            meanCi95Low: Number(bootstrapCis.mean.ci95Low.toFixed(2)),
+            meanCi95High: Number(bootstrapCis.mean.ci95High.toFixed(2)),
+            medianEstimate: Number(bootstrapCis.median.estimate.toFixed(2)),
+            medianCi95Low: Number(bootstrapCis.median.ci95Low.toFixed(2)),
+            medianCi95High: Number(bootstrapCis.median.ci95High.toFixed(2)),
+          }
+        : undefined,
+      regressionSummary: regression
+        ? {
+            n: regression.n,
+            outcomeLabel: regression.outcomeLabel,
+            rSquared: Number(regression.rSquared.toFixed(4)),
+            adjustedRSquared: Number(regression.adjustedRSquared.toFixed(4)),
+            fStatistic: Number(regression.fStatistic.toFixed(3)),
+            fPValue: Number(regression.fPValue.toFixed(6)),
+            coefficients: regression.coefficients.map((c) => ({
+              label: c.label,
+              estimate: Number(c.estimate.toFixed(4)),
+              pctImpact: c.pctImpact !== null ? Number(c.pctImpact.toFixed(1)) : null,
+              tStatistic: Number(c.tStatistic.toFixed(2)),
+              pValue: Number(c.pValue.toFixed(6)),
+              significant05: c.significant05,
+            })),
+          }
+        : undefined,
       comparisonDataset: compareContext ?? undefined,
     };
   }, [
@@ -316,6 +384,9 @@ export const AiAnalystPage: React.FC<AiAnalystPageProps> = ({
     keywordIntel,
     trendSummary,
     outcomeCorrelation,
+    normality,
+    bootstrapCis,
+    regression,
     compareContext,
   ]);
 

@@ -118,6 +118,42 @@ interface AnalystDatasetContext {
       onlyInSecondary: string[];
     } | null;
   };
+  normalitySummary?: {
+    n: number;
+    skewness: number;
+    excessKurtosis: number;
+    jarqueBeraStat: number;
+    jarqueBeraP: number;
+    andersonDarlingStat: number;
+    andersonDarlingP: number;
+    isNormal05: boolean;
+    verdict: string;
+  };
+  bootstrapCis?: {
+    iterations: number;
+    meanEstimate: number;
+    meanCi95Low: number;
+    meanCi95High: number;
+    medianEstimate: number;
+    medianCi95Low: number;
+    medianCi95High: number;
+  };
+  regressionSummary?: {
+    n: number;
+    outcomeLabel: string;
+    rSquared: number;
+    adjustedRSquared: number;
+    fStatistic: number;
+    fPValue: number;
+    coefficients: Array<{
+      label: string;
+      estimate: number;
+      pctImpact: number | null;
+      tStatistic: number;
+      pValue: number;
+      significant05: boolean;
+    }>;
+  };
 }
 
 interface AnalystHistoryTurn {
@@ -206,7 +242,8 @@ async function startServer() {
       '4. Never claim that title length or structural patterns guarantee CTR, views, or YouTube search ranking; frame outcomeSummary correlations and pattern median/mean differences as observational associations.',
       '5. When outcomeSummary is present, cite exact Pearson r, Spearman rho, log-scale r, length bucket medians/means, top outcome keywords, and structural pattern impact p-values where relevant.',
       '6. When comparisonDataset is present, cite exact two-sample test statistics (Welch t, Hedges g, Mann-Whitney U/p, rank-biserial r) and keyword share percentage-point diffs accurately.',
-      '7. Keep answers concise, clear, and practical for YouTube creators and analysts.',
+      '7. When normalitySummary, bootstrapCis, or regressionSummary are present, cite exact Jarque-Bera / Anderson-Darling p-values, bootstrap 95% CIs for mean and median, and OLS regression R²/Adj R²/F/p and coefficient % diffs strictly as observational diagnostics without claiming causality.',
+      '8. Keep answers concise, clear, and practical for YouTube creators and analysts.',
     ].join('\n');
 
     const promptPayload = JSON.stringify(

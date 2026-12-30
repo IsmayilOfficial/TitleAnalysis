@@ -16,37 +16,49 @@ import {
   formatOutcomeCompact,
 } from './outcomeCorrelation';
 import { compareTwoSamples, formatPValue } from './twoSampleTests';
+import {
+  BootstrapCiResult,
+  MultipleRegressionResult,
+  NormalityTestResult,
+  OmnibusComparisonResult,
+} from './advancedStats';
 
 export interface PdfSectionOptions {
   metadata: boolean;
   summaryStats: boolean;
   histogramChart: boolean;
+  normalityAndQq: boolean;
   percentiles: boolean;
   bins: boolean;
   trendChart: boolean;
   outcomeCorrelation: boolean;
   outcomeScatterChart: boolean;
   patternOutcomeImpact: boolean;
+  bootstrapAndRegression: boolean;
   keywords: boolean;
   variations: boolean;
   comparisonMatrix: boolean;
   hypothesisTests: boolean;
+  omnibusTests: boolean;
 }
 
 export const DEFAULT_PDF_SECTIONS: PdfSectionOptions = {
   metadata: true,
   summaryStats: true,
   histogramChart: true,
+  normalityAndQq: true,
   percentiles: true,
   bins: true,
   trendChart: true,
   outcomeCorrelation: true,
   outcomeScatterChart: true,
   patternOutcomeImpact: true,
+  bootstrapAndRegression: true,
   keywords: true,
   variations: true,
   comparisonMatrix: true,
   hypothesisTests: true,
+  omnibusTests: true,
 };
 
 export interface PdfReportInput {
@@ -56,6 +68,10 @@ export interface PdfReportInput {
   keywordIntel: KeywordIntelligenceResult | null;
   outcomeCorrelation?: OutcomeCorrelationResult | null;
   trendAnalysis?: TrendAnalysisResult | null;
+  normality?: NormalityTestResult | null;
+  bootstrapCis?: BootstrapCiResult | null;
+  regression?: MultipleRegressionResult | null;
+  omnibus?: OmnibusComparisonResult | null;
   scoredVariations: Array<{
     analysis: SingleTitleAnalysis;
     readability: ReadabilityAnalysis;
@@ -688,6 +704,158 @@ function renderOutcomeScatterPngDataUrl(
   return { dataUrl: canvas.toDataURL('image/png'), usedLogScale };
 }
 
+/**
+ * Renders a print-ready high-DPI PNG of the Normal Q-Q Plot comparing
+ * observed title lengths against theoretical Gaussian quantiles.
+ */
+function renderQqPlotPngDataUrl(normality: NormalityTestResult): string | null {
+  if (typeof document === 'undefined' || normality.qqPoints.length < 3) {
+    return null;
+  }
+
+  const width = 1200;
+  const height = 440;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, width, height);
+  ctx.strokeStyle = '#e2e8f0';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(1, 1, width - 2, height - 2);
+
+  const margin = { top: 52, right: 34, bottom: 64, left: 90 };
+  const plotW = width - margin.left - margin.right;
+  const plotH = height - margin.top - margin.bottom;
+
+  let xMin = Infinity;
+  let xMax = -Infinity;
+  let yMin = Infinity;
+  let yMax = -Infinity;
+  for (const pt of normality.qqPoints) {
+    if (pt.theoreticalZ < xMin) xMin = pt.theoreticalZ;
+    if (pt.theoreticalZ > xMax) xMax = pt.theoreticalZ;
+    if (pt.observed < yMin) yMin = pt.observed;
+    if (pt.observed > yMax) yMax = pt.observed;
+    if (pt.expectedNormal < yMin) yMin = pt.expectedNormal;
+    if (pt.expectedNormal > yMax) yMax = pt.expectedNormal;
+  }
+
+  const xPad = Math.max(0.2, (xMax - xMin) * 0.05);
+  const yPad = Math.max(2, (yMax - yMin) * 0.06);
+  const domX0 = xMin - xPad;
+  const domX1 = xMax + xPad;
+  const domY0 = yMin - yPad;
+  const domY1 = yMax + yPad;
+  const xSpan = Math.max(0.1, domX1 - domX0);
+  const ySpan = Math.max(1, domY1 - domY0);
+
+  const xScale = (x: number) => margin.left + ((x - domX0) / xSpan) * plotW;
+  const yScale = (y: number) => margin.top + plotH - ((y - domY0) / ySpan) * plotH;
+
+  // Gridlines & Y ticks
+  ctx.font = '500 16px Helvetica, Arial, sans-serif';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  for (let i = 0; i <= 4; i++) {
+    const val = domY0 + (ySpan * i) / 4;
+    const py = yScale(val);
+    ctx.beginPath();
+    ctx.strokeStyle = i === 0 ? '#94a3b8' : '#e2e8f0';
+    ctx.lineWidth = i === 0 ? 1.5 : 1;
+    if (i > 0) ctx.setLineDash([5, 5]);
+    else ctx.setLineDash([]);
+    ctx.moveTo(margin.left, py);
+    ctx.lineTo(width - margin.right, py);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#64748b';
+    ctx.fillText(String(Math.round(val)), margin.left - 12, py);
+  }
+
+  // Theoretical normal reference line
+  const lineStart = normality.qqPoints[0];
+  const lineEnd = normality.qqPoints[normality.qqPoints.length - 1];
+  ctx.beginPath();
+  ctx.strokeStyle = '#ef4444';
+  ctx.lineWidth = 2.8;
+  ctx.setLineDash([7, 5]);
+  ctx.moveTo(xScale(lineStart.theoreticalZ), yScale(lineStart.expectedNormal));
+  ctx.lineTo(xScale(lineEnd.theoreticalZ), yScale(lineEnd.expectedNormal));
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Observed quantile scatter points
+  ctx.fillStyle = 'rgba(79, 70, 229, 0.72)';
+  ctx.strokeStyle = 'rgba(55, 48, 163, 0.9)';
+  ctx.lineWidth = 1;
+  for (const pt of normality.qqPoints) {
+    ctx.beginPath();
+    ctx.arc(xScale(pt.theoreticalZ), yScale(pt.observed), 4.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // X ticks
+  ctx.font = '500 16px Helvetica, Arial, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = '#64748b';
+  for (let i = 0; i <= 4; i++) {
+    const zVal = domX0 + (xSpan * i) / 4;
+    ctx.fillText(zVal.toFixed(1), xScale(zVal), margin.top + plotH + 10);
+  }
+
+  // Axis labels
+  ctx.font = 'bold 17px Helvetica, Arial, sans-serif';
+  ctx.fillStyle = '#334155';
+  ctx.textAlign = 'center';
+  ctx.fillText('Theoretical Normal Quantiles (z)', margin.left + plotW / 2, height - 24);
+
+  ctx.save();
+  ctx.translate(26, margin.top + plotH / 2);
+  ctx.rotate(-Math.PI / 2);
+  ctx.textAlign = 'center';
+  ctx.fillText('Observed Length (chars)', 0, 0);
+  ctx.restore();
+
+  // Header & legend
+  ctx.font = '600 17px Helvetica, Arial, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#1e293b';
+  ctx.fillText(
+    `Normal Q-Q Plot (n=${normality.n.toLocaleString()}, ${normality.isNormal05 ? 'Consistent w/ Normal' : 'Non-Normal p < 0.05'})`,
+    margin.left,
+    24,
+  );
+
+  let lx = width - margin.right - 290;
+  ctx.font = '500 15px Helvetica, Arial, sans-serif';
+  ctx.fillStyle = 'rgba(79, 70, 229, 0.8)';
+  ctx.beginPath();
+  ctx.arc(lx, 24, 5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#475569';
+  ctx.fillText('Observed', lx + 11, 24);
+  lx += 105;
+  ctx.beginPath();
+  ctx.strokeStyle = '#ef4444';
+  ctx.lineWidth = 2.8;
+  ctx.setLineDash([6, 4]);
+  ctx.moveTo(lx, 24);
+  ctx.lineTo(lx + 22, 24);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = '#475569';
+  ctx.fillText('Normal Reference', lx + 28, 24);
+
+  return canvas.toDataURL('image/png');
+}
+
 export function buildStatisticalPdfDocument(input: PdfReportInput): jsPDF {
   const {
     dataset,
@@ -941,6 +1109,66 @@ export function buildStatisticalPdfDocument(input: PdfReportInput): jsPDF {
       doc.addImage(chartDataUrl, 'PNG', 14, y, 182, 71.3);
       y += 78;
     }
+  }
+
+  // Normal Q-Q Plot PNG & Normality Diagnostics Table
+  if (sections.normalityAndQq && input.normality) {
+    const nm = input.normality;
+    const qqDataUrl = renderQqPlotPngDataUrl(nm);
+    y = ensureRoom(doc, y, qqDataUrl ? 105 : 44);
+    y = drawSectionHeading(
+      doc,
+      `${sectionNum}. Normality Diagnostics & Q-Q Plot`,
+      y,
+    );
+    sectionNum++;
+
+    if (qqDataUrl) {
+      doc.addImage(qqDataUrl, 'PNG', 14, y, 182, 66.7);
+      y += 72;
+    }
+
+    autoTable(doc, {
+      startY: y,
+      margin: { left: 14, right: 14 },
+      head: [['Diagnostic Test', 'Statistic', 'p-value', 'Interpretation']],
+      body: [
+        [
+          'Jarque-Bera',
+          nm.jarqueBeraStat.toFixed(3),
+          formatPValue(nm.jarqueBeraP),
+          nm.jarqueBeraP < 0.05 ? 'Departs from normality (p < 0.05)' : 'Consistent with normality',
+        ],
+        [
+          'Anderson-Darling',
+          nm.andersonDarlingStat.toFixed(4),
+          formatPValue(nm.andersonDarlingP),
+          nm.andersonDarlingP < 0.05 ? 'Tail/shape departure (p < 0.05)' : 'Consistent with normality',
+        ],
+        [
+          'Skewness / Excess Kurtosis',
+          `${nm.skewness >= 0 ? '+' : ''}${nm.skewness.toFixed(3)} / ${nm.excessKurtosis >= 0 ? '+' : ''}${nm.excessKurtosis.toFixed(3)}`,
+          '-',
+          'Normal benchmark is 0.0 / 0.0',
+        ],
+      ],
+      theme: 'striped',
+      styles: { fontSize: 7.7, cellPadding: 2, textColor: [30, 41, 59] },
+      headStyles: {
+        fillColor: [51, 65, 85],
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+      },
+    });
+
+    y = getLastTableY(doc, y + 25) + 4;
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(7.4);
+    doc.setTextColor(71, 85, 105);
+    const wrappedVerdict = doc.splitTextToSize(sanitizePdfText(nm.verdict), 182);
+    y = ensureRoom(doc, y, wrappedVerdict.length * 3.6 + 4);
+    doc.text(wrappedVerdict, 14, y);
+    y += wrappedVerdict.length * 3.6 + 6;
   }
 
   // Percentile Breakdown Table
@@ -1207,6 +1435,96 @@ export function buildStatisticalPdfDocument(input: PdfReportInput): jsPDF {
     y = getLastTableY(doc, y + 32) + 8;
   }
 
+  // Bootstrap 95% Confidence Intervals & Multiple OLS Regression
+  if (sections.bootstrapAndRegression && (input.bootstrapCis || input.regression)) {
+    y = drawSectionHeading(
+      doc,
+      `${sectionNum}. Bootstrap 95% CIs & Multiple OLS Regression`,
+      y,
+    );
+    sectionNum++;
+
+    if (input.bootstrapCis) {
+      const bs = input.bootstrapCis;
+      autoTable(doc, {
+        startY: y,
+        margin: { left: 14, right: 14 },
+        head: [['Bootstrap Metric', 'Point Estimate', '95% CI Low', '95% CI High', 'Bootstrap SE', 'Resamples']],
+        body: [
+          [
+            'Mean Title Length',
+            `${bs.mean.estimate.toFixed(2)} chars`,
+            bs.mean.ci95Low.toFixed(2),
+            bs.mean.ci95High.toFixed(2),
+            bs.mean.seBootstrap.toFixed(3),
+            bs.iterations.toLocaleString(),
+          ],
+          [
+            'Median Title Length',
+            `${bs.median.estimate.toFixed(2)} chars`,
+            bs.median.ci95Low.toFixed(2),
+            bs.median.ci95High.toFixed(2),
+            bs.median.seBootstrap.toFixed(3),
+            bs.iterations.toLocaleString(),
+          ],
+        ],
+        theme: 'striped',
+        styles: { fontSize: 7.7, cellPadding: 2, textColor: [30, 41, 59] },
+        headStyles: {
+          fillColor: [79, 70, 229],
+          textColor: [255, 255, 255],
+          fontStyle: 'bold',
+        },
+      });
+      y = getLastTableY(doc, y + 20) + 5;
+    }
+
+    if (input.regression) {
+      const reg = input.regression;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.2);
+      doc.setTextColor(30, 41, 59);
+      y = ensureRoom(doc, y, 26);
+      doc.text(
+        sanitizePdfText(
+          `Multiple Regression predicting log10(${reg.outcomeLabel} + 1) | n=${reg.n.toLocaleString()} | R2=${reg.rSquared.toFixed(3)} | Adj R2=${reg.adjustedRSquared.toFixed(3)} | F=${reg.fStatistic.toFixed(2)} (p=${formatPValue(reg.fPValue)})`,
+        ),
+        14,
+        y,
+      );
+      y += 3.5;
+
+      autoTable(doc, {
+        startY: y,
+        margin: { left: 14, right: 14 },
+        head: [['Predictor', 'Coef (log10)', 'Est. % Diff', 'Std. Err', 't-Stat', 'p-value']],
+        body: reg.coefficients.map((c) => [
+          sanitizePdfText(c.label),
+          `${c.estimate >= 0 ? '+' : ''}${c.estimate.toFixed(4)}`,
+          c.pctImpact !== null ? `${c.pctImpact >= 0 ? '+' : ''}${c.pctImpact.toFixed(1)}%` : '-',
+          c.stdError.toFixed(4),
+          c.tStatistic.toFixed(2),
+          formatPValue(c.pValue),
+        ]),
+        theme: 'striped',
+        styles: { fontSize: 7.5, cellPadding: 1.9, textColor: [30, 41, 59] },
+        headStyles: {
+          fillColor: [51, 65, 85],
+          textColor: [255, 255, 255],
+          fontStyle: 'bold',
+        },
+      });
+      y = getLastTableY(doc, y + 28) + 4;
+      doc.setFont('helvetica', 'italic');
+      doc.setFontSize(7.4);
+      doc.setTextColor(71, 85, 105);
+      const wrappedReg = doc.splitTextToSize(sanitizePdfText(reg.interpretation), 182);
+      y = ensureRoom(doc, y, wrappedReg.length * 3.6 + 4);
+      doc.text(wrappedReg, 14, y);
+      y += wrappedReg.length * 3.6 + 6;
+    }
+  }
+
   // Keyword Intelligence & Structural Patterns (if real text records exist)
   if (sections.keywords && keywordIntel && keywordIntel.unigrams.length > 0) {
     y = drawSectionHeading(
@@ -1426,6 +1744,59 @@ export function buildStatisticalPdfDocument(input: PdfReportInput): jsPDF {
       y = ensureRoom(doc, y, note.length * 3.6 + 4);
       doc.text(note, 14, y);
       y += note.length * 3.6 + 6;
+    }
+  }
+
+  // Multi-Group Omnibus Tests (3+ Datasets): One-Way ANOVA & Kruskal-Wallis H
+  if (sections.omnibusTests && input.omnibus) {
+    const om = input.omnibus;
+    const rows: Array<[string, string, string, string, string]> = [];
+    if (om.anova) {
+      rows.push([
+        'One-Way ANOVA (Parametric)',
+        `F = ${om.anova.fStatistic.toFixed(3)}`,
+        `df = (${om.anova.dfBetween}, ${om.anova.dfWithin})`,
+        formatPValue(om.anova.pValue),
+        `eta2 = ${om.anova.etaSquared.toFixed(3)}, omega2 = ${om.anova.omegaSquared.toFixed(3)}`,
+      ]);
+    }
+    if (om.kruskalWallis) {
+      rows.push([
+        `Kruskal-Wallis H${om.kruskalWallis.tieCorrected ? ' (tie-corrected)' : ''}`,
+        `H = ${om.kruskalWallis.hStatistic.toFixed(3)}`,
+        `df = ${om.kruskalWallis.df}`,
+        formatPValue(om.kruskalWallis.pValue),
+        `epsilon2 = ${om.kruskalWallis.epsilonSquared.toFixed(3)}`,
+      ]);
+    }
+    if (rows.length > 0) {
+      y = drawSectionHeading(
+        doc,
+        `${sectionNum}. Multi-Group Omnibus Tests (ANOVA & Kruskal-Wallis H)`,
+        y,
+      );
+      sectionNum++;
+      autoTable(doc, {
+        startY: y,
+        margin: { left: 14, right: 14 },
+        head: [['Omnibus Test', 'Statistic', 'Degrees of Freedom', 'p-value', 'Effect Size']],
+        body: rows,
+        theme: 'striped',
+        styles: { fontSize: 7.6, cellPadding: 2.1, textColor: [30, 41, 59] },
+        headStyles: {
+          fillColor: [5, 150, 105],
+          textColor: [255, 255, 255],
+          fontStyle: 'bold',
+        },
+      });
+      y = getLastTableY(doc, y + 20) + 4;
+      doc.setFont('helvetica', 'italic');
+      doc.setFontSize(7.4);
+      doc.setTextColor(71, 85, 105);
+      const wrappedOm = doc.splitTextToSize(sanitizePdfText(om.interpretation), 182);
+      y = ensureRoom(doc, y, wrappedOm.length * 3.6 + 4);
+      doc.text(wrappedOm, 14, y);
+      y += wrappedOm.length * 3.6 + 6;
     }
   }
 

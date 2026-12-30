@@ -1,16 +1,21 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   Database,
   Download,
   FileSpreadsheet,
   GitCompare,
+  Layers,
+  Pencil,
   PenTool,
   Plus,
+  Scissors,
   Search,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import { DatasetEntry, FullStats, PageId } from '../types/analysis';
 import {
@@ -22,6 +27,12 @@ import {
   parseCsvText,
 } from '../lib/csvParser';
 import { getCodePointLength } from '../lib/titleAnalysis';
+import {
+  buildSlicedDatasetEntry,
+  cleanAndSliceDataset,
+  mergeTwoDatasets,
+  recomputeDatasetQuality,
+} from '../lib/datasetTransform';
 import {
   exportDatasetRecordsCsv,
   exportSampleYouTubeCsv,
@@ -48,6 +59,7 @@ interface DatasetExplorerPageProps {
   onGlobalSearchChange: (q: string) => void;
   onSelectDataset: (id: string) => void;
   onAddDataset: (entry: DatasetEntry) => void;
+  onUpdateDataset: (entry: DatasetEntry) => void;
   onRemoveDataset: (id: string) => void;
   onSendTitleToStudio: (title: string) => void;
   onNavigate: (page: PageId) => void;
@@ -63,6 +75,7 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
   onGlobalSearchChange,
   onSelectDataset,
   onAddDataset,
+  onUpdateDataset,
   onRemoveDataset,
   onSendTitleToStudio,
   onNavigate,
@@ -80,6 +93,28 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
   const [pageSize, setPageSize] = useState(100);
   const [datasetToDelete, setDatasetToDelete] = useState<DatasetEntry | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Slice & Clean state
+  const [sliceKeyword, setSliceKeyword] = useState('');
+  const [sliceMinLen, setSliceMinLen] = useState('');
+  const [sliceMaxLen, setSliceMaxLen] = useState('');
+  const [sliceExcludeOutliers, setSliceExcludeOutliers] = useState(false);
+  const [sliceTrimWhitespace, setSliceTrimWhitespace] = useState(true);
+  const [sliceStripTags, setSliceStripTags] = useState(false);
+  const [sliceDeduplicate, setSliceDeduplicate] = useState(false);
+  const [sliceName, setSliceName] = useState('');
+
+  // Merge state
+  const [mergeSourceA, setMergeSourceA] = useState<string>(() => datasets[0]?.id ?? '');
+  const [mergeSourceB, setMergeSourceB] = useState<string>(
+    () => datasets[1]?.id ?? datasets[0]?.id ?? '',
+  );
+  const [mergeDeduplicate, setMergeDeduplicate] = useState(true);
+  const [mergeName, setMergeName] = useState('');
+
+  // Inline row editing state
+  const [editingRowId, setEditingRowId] = useState<number | null>(null);
+  const [editingTitleValue, setEditingTitleValue] = useState('');
 
   const stageFile = async (file: File) => {
     try {
@@ -265,6 +300,124 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
     }
     return base;
   }, [activeDataset.records, globalSearch, sortBy]);
+
+  const slicePreview = useMemo(() => {
+    const minParsed = sliceMinLen.trim() === '' ? null : Number(sliceMinLen);
+    const maxParsed = sliceMaxLen.trim() === '' ? null : Number(sliceMaxLen);
+    return cleanAndSliceDataset(activeDataset, {
+      keyword: sliceKeyword,
+      minLen: minParsed !== null && Number.isFinite(minParsed) ? minParsed : null,
+      maxLen: maxParsed !== null && Number.isFinite(maxParsed) ? maxParsed : null,
+      excludeOutliers: sliceExcludeOutliers,
+      trimWhitespace: sliceTrimWhitespace,
+      stripChannelTags: sliceStripTags,
+      deduplicate: sliceDeduplicate,
+    });
+  }, [
+    activeDataset,
+    sliceKeyword,
+    sliceMinLen,
+    sliceMaxLen,
+    sliceExcludeOutliers,
+    sliceTrimWhitespace,
+    sliceStripTags,
+    sliceDeduplicate,
+  ]);
+
+  const handleSaveSlicedDataset = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (slicePreview.afterCount === 0) {
+      onNotify('error', 'No rows remain after filtering', 'Relax your filter criteria to save a dataset.');
+      return;
+    }
+    const entry = buildSlicedDatasetEntry(
+      activeDataset,
+      slicePreview,
+      sliceName || `${activeDataset.name} (Cleaned)`,
+    );
+    onAddDataset(entry);
+    setSliceName('');
+    onNotify(
+      'success',
+      `Saved "${entry.name}"`,
+      `${slicePreview.beforeCount.toLocaleString()} → ${slicePreview.afterCount.toLocaleString()} rows`,
+    );
+  };
+
+  const mergeDsA = useMemo(
+    () => datasets.find((d) => d.id === mergeSourceA) ?? datasets[0],
+    [datasets, mergeSourceA],
+  );
+  const mergeDsB = useMemo(
+    () => datasets.find((d) => d.id === mergeSourceB) ?? datasets[Math.min(1, datasets.length - 1)] ?? datasets[0],
+    [datasets, mergeSourceB],
+  );
+
+  const mergePreview = useMemo(() => {
+    if (!mergeDsA || !mergeDsB) return null;
+    return mergeTwoDatasets(mergeDsA, mergeDsB, {
+      name: mergeName,
+      deduplicate: mergeDeduplicate,
+    });
+  }, [mergeDsA, mergeDsB, mergeName, mergeDeduplicate]);
+
+  const handleCommitMerge = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mergePreview || !mergeDsA || !mergeDsB) return;
+    if (mergeDsA.id === mergeDsB.id) {
+      onNotify('error', 'Select two different datasets to merge.');
+      return;
+    }
+    onAddDataset(mergePreview.entry);
+    setMergeName('');
+    onNotify(
+      'success',
+      `Merged "${mergePreview.entry.name}"`,
+      `${mergePreview.entry.lengths.length.toLocaleString()} combined rows`,
+    );
+  };
+
+  const handleStartEditRow = (rowId: number, currentTitle: string) => {
+    setEditingRowId(rowId);
+    setEditingTitleValue(currentTitle);
+  };
+
+  const handleSaveEditRow = (rowId: number) => {
+    const cleaned = editingTitleValue.trim();
+    if (!cleaned) {
+      onNotify('error', 'Title cannot be empty.');
+      return;
+    }
+    const nextRecords = activeDataset.records.map((r) =>
+      r.id === rowId ? { ...r, title: cleaned, length: getCodePointLength(cleaned) } : r,
+    );
+    const updated: DatasetEntry = {
+      ...activeDataset,
+      records: nextRecords,
+      lengths: nextRecords.map((r) => r.length),
+      quality: recomputeDatasetQuality(nextRecords, activeDataset.quality),
+    };
+    onUpdateDataset(updated);
+    setEditingRowId(null);
+    setEditingTitleValue('');
+    onNotify('success', 'Updated title row', `New length: ${getCodePointLength(cleaned)} chars`);
+  };
+
+  const handleDeleteRow = (rowId: number) => {
+    const nextRecords = activeDataset.records.filter((r) => r.id !== rowId);
+    const updated: DatasetEntry = {
+      ...activeDataset,
+      records: nextRecords,
+      lengths: nextRecords.map((r) => r.length),
+      quality: recomputeDatasetQuality(nextRecords, activeDataset.quality),
+    };
+    onUpdateDataset(updated);
+    if (editingRowId === rowId) {
+      setEditingRowId(null);
+      setEditingTitleValue('');
+    }
+    onNotify('info', 'Removed title row', `${nextRecords.length.toLocaleString()} rows remaining`);
+  };
 
   return (
     <div className="space-y-6">
@@ -810,6 +963,253 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
         </div>
       </section>
 
+      {/* Dataset Cleaning, Slicing & Merging Tools */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
+        {/* Slice & Clean Card */}
+        <section className="xl:col-span-7 surface-card rounded-xl p-6">
+          <div className="flex items-center gap-2 pb-4 border-b border-slate-100 dark:border-slate-800/80">
+            <Scissors className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+            <div>
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                Slice &amp; Clean into New Dataset
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Transform <span className="font-medium">{activeDataset.name}</span> without altering the original.
+              </p>
+            </div>
+          </div>
+
+          <form onSubmit={handleSaveSlicedDataset} className="mt-4 space-y-4 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <label className="space-y-1">
+                <span className="text-slate-600 dark:text-slate-400 font-medium">Keyword filter</span>
+                <input
+                  type="text"
+                  value={sliceKeyword}
+                  onChange={(e) => setSliceKeyword(e.target.value)}
+                  disabled={activeDataset.records.length === 0}
+                  placeholder={activeDataset.records.length === 0 ? 'Text dataset only' : 'e.g. tutorial'}
+                  aria-label="Slice keyword filter"
+                  className="w-full px-2.5 py-1.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 disabled:opacity-50"
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-slate-600 dark:text-slate-400 font-medium">Min chars</span>
+                <input
+                  type="number"
+                  min={0}
+                  value={sliceMinLen}
+                  onChange={(e) => setSliceMinLen(e.target.value)}
+                  placeholder="Any"
+                  aria-label="Slice minimum length"
+                  className="w-full px-2.5 py-1.5 font-mono bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-slate-600 dark:text-slate-400 font-medium">Max chars</span>
+                <input
+                  type="number"
+                  min={0}
+                  value={sliceMaxLen}
+                  onChange={(e) => setSliceMaxLen(e.target.value)}
+                  placeholder="Any"
+                  aria-label="Slice maximum length"
+                  className="w-full px-2.5 py-1.5 font-mono bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <label className="flex items-center gap-2 text-slate-700 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={sliceExcludeOutliers}
+                  onChange={(e) => setSliceExcludeOutliers(e.target.checked)}
+                  className="rounded accent-indigo-600 w-3.5 h-3.5"
+                />
+                <span>Exclude Tukey 1.5×IQR outliers</span>
+              </label>
+
+              <label
+                className={`flex items-center gap-2 text-slate-700 dark:text-slate-300 ${
+                  activeDataset.records.length === 0 ? 'opacity-50' : 'cursor-pointer'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={sliceTrimWhitespace}
+                  disabled={activeDataset.records.length === 0}
+                  onChange={(e) => setSliceTrimWhitespace(e.target.checked)}
+                  className="rounded accent-indigo-600 w-3.5 h-3.5"
+                />
+                <span>Trim &amp; collapse whitespace</span>
+              </label>
+
+              <label
+                className={`flex items-center gap-2 text-slate-700 dark:text-slate-300 ${
+                  activeDataset.records.length === 0 ? 'opacity-50' : 'cursor-pointer'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={sliceStripTags}
+                  disabled={activeDataset.records.length === 0}
+                  onChange={(e) => setSliceStripTags(e.target.checked)}
+                  className="rounded accent-indigo-600 w-3.5 h-3.5"
+                />
+                <span>Strip trailing channel tag (| / — / -)</span>
+              </label>
+
+              <label
+                className={`flex items-center gap-2 text-slate-700 dark:text-slate-300 ${
+                  activeDataset.records.length === 0 ? 'opacity-50' : 'cursor-pointer'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={sliceDeduplicate}
+                  disabled={activeDataset.records.length === 0}
+                  onChange={(e) => setSliceDeduplicate(e.target.checked)}
+                  className="rounded accent-indigo-600 w-3.5 h-3.5"
+                />
+                <span>Deduplicate exact titles</span>
+              </label>
+            </div>
+
+            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono tabular-nums text-[11px]">
+              <span className="text-slate-900 dark:text-slate-100 font-semibold">
+                {slicePreview.beforeCount.toLocaleString()} → {slicePreview.afterCount.toLocaleString()} rows
+              </span>
+              {slicePreview.strippedTagCount > 0 && (
+                <span className="text-indigo-600 dark:text-indigo-400">
+                  {slicePreview.strippedTagCount.toLocaleString()} tags stripped
+                </span>
+              )}
+              {slicePreview.removedOutlierCount > 0 && (
+                <span className="text-amber-600 dark:text-amber-400">
+                  {slicePreview.removedOutlierCount.toLocaleString()} outliers removed
+                </span>
+              )}
+              {slicePreview.removedDuplicateCount > 0 && (
+                <span className="text-slate-600 dark:text-slate-400">
+                  {slicePreview.removedDuplicateCount.toLocaleString()} duplicates removed
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <input
+                type="text"
+                value={sliceName}
+                onChange={(e) => setSliceName(e.target.value)}
+                placeholder={`${activeDataset.name} (Cleaned)`}
+                aria-label="New cleaned dataset name"
+                className="flex-1 px-3 py-1.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+              />
+              <button
+                type="submit"
+                disabled={slicePreview.afterCount === 0}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-1.5 font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg disabled:opacity-40 cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Save as New Dataset
+              </button>
+            </div>
+          </form>
+        </section>
+
+        {/* Merge Two Datasets Card */}
+        <section className="xl:col-span-5 surface-card rounded-xl p-6">
+          <div className="flex items-center gap-2 pb-4 border-b border-slate-100 dark:border-slate-800/80">
+            <Layers className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+            <div>
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                Merge Two Datasets
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Combine any two saved datasets into a single set.
+              </p>
+            </div>
+          </div>
+
+          <form onSubmit={handleCommitMerge} className="mt-4 space-y-3 text-xs">
+            <label className="block space-y-1">
+              <span className="text-slate-600 dark:text-slate-400 font-medium">Dataset A</span>
+              <select
+                value={mergeDsA?.id ?? ''}
+                onChange={(e) => setMergeSourceA(e.target.value)}
+                aria-label="Merge dataset A"
+                className="w-full px-2.5 py-1.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 cursor-pointer"
+              >
+                {datasets.map((ds) => (
+                  <option key={ds.id} value={ds.id}>
+                    {ds.name} ({ds.lengths.length.toLocaleString()})
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="block space-y-1">
+              <span className="text-slate-600 dark:text-slate-400 font-medium">Dataset B</span>
+              <select
+                value={mergeDsB?.id ?? ''}
+                onChange={(e) => setMergeSourceB(e.target.value)}
+                aria-label="Merge dataset B"
+                className="w-full px-2.5 py-1.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 cursor-pointer"
+              >
+                {datasets.map((ds) => (
+                  <option key={ds.id} value={ds.id}>
+                    {ds.name} ({ds.lengths.length.toLocaleString()})
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="flex items-center gap-2 text-slate-700 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={mergeDeduplicate}
+                onChange={(e) => setMergeDeduplicate(e.target.checked)}
+                className="rounded accent-indigo-600 w-3.5 h-3.5"
+              />
+              <span>Deduplicate exact titles on merge</span>
+            </label>
+
+            {mergePreview && (
+              <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 text-[11px] font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                Combined preview: {mergePreview.entry.lengths.length.toLocaleString()} rows
+                {mergePreview.removedDuplicates > 0
+                  ? ` (${mergePreview.removedDuplicates.toLocaleString()} duplicates removed)`
+                  : ''}
+                {mergePreview.isLengthOnly ? ' · numeric-only merge' : ''}
+              </div>
+            )}
+
+            <input
+              type="text"
+              value={mergeName}
+              onChange={(e) => setMergeName(e.target.value)}
+              placeholder={
+                mergeDsA && mergeDsB ? `${mergeDsA.name} + ${mergeDsB.name}` : 'Merged Dataset Name'
+              }
+              aria-label="Merged dataset name"
+              className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+            />
+
+            <button
+              type="submit"
+              disabled={!mergeDsA || !mergeDsB || mergeDsA.id === mergeDsB.id}
+              className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-1.5 font-medium text-white bg-slate-900 dark:bg-indigo-500 hover:bg-slate-800 dark:hover:bg-indigo-600 rounded-lg disabled:opacity-40 cursor-pointer"
+            >
+              <Layers className="w-3.5 h-3.5" />
+              Merge into New Dataset
+            </button>
+          </form>
+        </section>
+      </div>
+
       {/* Active Dataset Records & Validation Inspector */}
       <section className="surface-card rounded-xl p-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800/80">
@@ -875,39 +1275,107 @@ export const DatasetExplorerPage: React.FC<DatasetExplorerPageProps> = ({
                       <th className="py-2.5 px-3 text-left font-medium w-14">#</th>
                       <th className="py-2.5 px-3 text-left font-medium">Title</th>
                       <th className="py-2.5 px-3 text-right font-medium w-24">Chars</th>
-                      <th className="py-2.5 px-3 text-right font-medium w-32">Action</th>
+                      <th className="py-2.5 px-3 text-right font-medium w-44">Action</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                    {filteredRecords.slice(0, pageSize).map((rec) => (
-                      <tr
-                        key={rec.id}
-                        className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
-                      >
-                        <td className="py-2 px-3 font-mono tabular-nums text-slate-400">
-                          {rec.id + 1}
-                        </td>
-                        <td className="py-2 px-3 text-slate-800 dark:text-slate-200 max-w-lg truncate">
-                          {rec.title}
-                        </td>
-                        <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100 font-medium">
-                          {rec.length}
-                        </td>
-                        <td className="py-2 px-3 text-right">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onSendTitleToStudio(rec.title);
-                              onNavigate('title-studio');
-                            }}
-                            className="inline-flex items-center gap-1 font-medium text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer whitespace-nowrap"
-                          >
-                            <PenTool className="w-3 h-3" />
-                            Analyze
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
+                    {filteredRecords.slice(0, pageSize).map((rec) => {
+                      const isEditing = editingRowId === rec.id;
+                      return (
+                        <tr
+                          key={rec.id}
+                          className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
+                        >
+                          <td className="py-2 px-3 font-mono tabular-nums text-slate-400">
+                            {rec.id + 1}
+                          </td>
+                          <td className="py-2 px-3 text-slate-800 dark:text-slate-200 max-w-lg">
+                            {isEditing ? (
+                              <input
+                                type="text"
+                                value={editingTitleValue}
+                                onChange={(e) => setEditingTitleValue(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') handleSaveEditRow(rec.id);
+                                  if (e.key === 'Escape') {
+                                    setEditingRowId(null);
+                                    setEditingTitleValue('');
+                                  }
+                                }}
+                                aria-label={`Edit title row ${rec.id + 1}`}
+                                autoFocus
+                                className="w-full px-2 py-1 text-xs bg-white dark:bg-slate-900 border border-indigo-400 rounded-md text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+                              />
+                            ) : (
+                              <div className="truncate">{rec.title}</div>
+                            )}
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100 font-medium">
+                            {isEditing ? getCodePointLength(editingTitleValue.trim()) : rec.length}
+                          </td>
+                          <td className="py-2 px-3 text-right">
+                            {isEditing ? (
+                              <div className="inline-flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => handleSaveEditRow(rec.id)}
+                                  aria-label="Save edited title"
+                                  className="inline-flex items-center gap-1 font-medium text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
+                                >
+                                  <Check className="w-3.5 h-3.5" />
+                                  Save
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingRowId(null);
+                                    setEditingTitleValue('');
+                                  }}
+                                  aria-label="Cancel editing"
+                                  className="inline-flex items-center gap-1 font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="inline-flex items-center gap-2.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onSendTitleToStudio(rec.title);
+                                    onNavigate('title-studio');
+                                  }}
+                                  className="inline-flex items-center gap-1 font-medium text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer whitespace-nowrap"
+                                >
+                                  <PenTool className="w-3 h-3" />
+                                  Analyze
+                                </button>
+                                {!activeDataset.isBuiltIn && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleStartEditRow(rec.id, rec.title)}
+                                      aria-label={`Edit row ${rec.id + 1}`}
+                                      className="text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer"
+                                    >
+                                      <Pencil className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteRow(rec.id)}
+                                      aria-label={`Delete row ${rec.id + 1}`}
+                                      className="text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
                     {filteredRecords.length === 0 && (
                       <tr>
                         <td

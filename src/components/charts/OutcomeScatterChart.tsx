@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { PenTool, X } from 'lucide-react';
 import {
   OutcomeCorrelationResult,
   OutcomePoint,
@@ -7,13 +8,16 @@ import {
 
 interface OutcomeScatterChartProps {
   result: OutcomeCorrelationResult;
+  onSendTitleToStudio?: (title: string) => void;
 }
 
 export const OutcomeScatterChart: React.FC<OutcomeScatterChartProps> = ({
   result,
+  onSendTitleToStudio,
 }) => {
   const [scaleMode, setScaleMode] = useState<'linear' | 'log'>('log');
   const [hovered, setHovered] = useState<OutcomePoint | null>(null);
+  const [selectedPoint, setSelectedPoint] = useState<OutcomePoint | null>(null);
 
   const width = 760;
   const height = 320;
@@ -208,19 +212,26 @@ export const OutcomeScatterChart: React.FC<OutcomeScatterChartProps> = ({
             {displayedPoints.map((pt) => {
               const yVal = scaleMode === 'log' ? pt.logOutcome : pt.outcome;
               const isHov = hovered?.id === pt.id;
+              const isSel = selectedPoint?.id === pt.id;
               return (
                 <circle
                   key={pt.id}
                   cx={xScale(pt.length)}
                   cy={yScale(yVal)}
-                  r={isHov ? 6 : 3.8}
+                  r={isSel ? 7 : isHov ? 6 : 3.8}
+                  data-point-id={pt.id}
                   className={
-                    isHov
-                      ? 'fill-rose-500 stroke-white dark:stroke-slate-950'
-                      : 'fill-indigo-500/65 dark:fill-indigo-400/65 hover:fill-indigo-600'
+                    isSel
+                      ? 'fill-amber-500 stroke-slate-900 dark:stroke-white'
+                      : isHov
+                        ? 'fill-rose-500 stroke-white dark:stroke-slate-950'
+                        : 'fill-indigo-500/65 dark:fill-indigo-400/65 hover:fill-indigo-600'
                   }
-                  strokeWidth={isHov ? 2 : 0}
+                  strokeWidth={isSel ? 2.5 : isHov ? 2 : 0}
                   onMouseEnter={() => setHovered(pt)}
+                  onClick={() =>
+                    setSelectedPoint((prev) => (prev?.id === pt.id ? null : pt))
+                  }
                   style={{ cursor: 'pointer' }}
                 />
               );
@@ -251,23 +262,60 @@ export const OutcomeScatterChart: React.FC<OutcomeScatterChartProps> = ({
           </svg>
         </div>
 
-        {/* Fixed Hover Readout Strip (cleanly avoids clipped SVG tooltip boxes) */}
-        <div className="mt-3 min-h-[28px] px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-800 text-xs flex flex-wrap items-center justify-between gap-2">
-          {hovered ? (
-            <>
-              <span className="text-slate-800 dark:text-slate-200 font-medium truncate max-w-[440px]">
-                {hovered.title}
+        {/* Fixed Hover Readout Strip / Persistent Selected Point Card */}
+        {selectedPoint ? (
+          <div
+            data-testid="scatter-selected-card"
+            className="mt-3 p-3 rounded-lg bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/80 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          >
+            <div className="min-w-0 space-y-0.5">
+              <div className="text-slate-900 dark:text-slate-100 font-semibold break-words">
+                {selectedPoint.title}
+              </div>
+              <div className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                {selectedPoint.length} chars · {selectedPoint.outcome.toLocaleString()}{' '}
+                {result.outcomeLabel}
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {onSendTitleToStudio && (
+                <button
+                  type="button"
+                  onClick={() => onSendTitleToStudio(selectedPoint.title)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-medium cursor-pointer whitespace-nowrap"
+                >
+                  <PenTool className="w-3 h-3" />
+                  Send to Title Studio
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setSelectedPoint(null)}
+                aria-label="Clear selected scatter point"
+                className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="mt-3 min-h-[28px] px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-800 text-xs flex flex-wrap items-center justify-between gap-2">
+            {hovered ? (
+              <>
+                <span className="text-slate-800 dark:text-slate-200 font-medium truncate max-w-[440px]">
+                  {hovered.title}
+                </span>
+                <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300 shrink-0">
+                  {hovered.length} chars · {hovered.outcome.toLocaleString()} {result.outcomeLabel}
+                </span>
+              </>
+            ) : (
+              <span className="text-slate-500 dark:text-slate-400">
+                Hover any point to preview, or click a point to inspect and send its title to Title Studio.
               </span>
-              <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300 shrink-0">
-                {hovered.length} chars · {hovered.outcome.toLocaleString()} {result.outcomeLabel}
-              </span>
-            </>
-          ) : (
-            <span className="text-slate-500 dark:text-slate-400">
-              Hover any point to inspect its exact title, character length, and {result.outcomeLabel}.
-            </span>
-          )}
-        </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Outcome Averages Grouped by Length Buckets */}

@@ -23,6 +23,12 @@ import {
 import { analyzeKeywordIntelligence } from '../lib/keywordIntelligence';
 import { analyzeOutcomeCorrelation } from '../lib/outcomeCorrelation';
 import { analyzeTrends } from '../lib/trendAnalysis';
+import {
+  computeBootstrapCIs,
+  computeNormalityAndQqPlot,
+  runMultiGroupOmnibusTests,
+  runPatternOutcomeRegression,
+} from '../lib/advancedStats';
 import { analyzeReadability, scoreTitleWithConfig } from '../lib/titleScoring';
 import {
   exportHistogramBinsCsv,
@@ -135,6 +141,40 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
     [dataset.records],
   );
 
+  const normality = useMemo(
+    () => computeNormalityAndQqPlot(dataset.lengths),
+    [dataset.lengths],
+  );
+
+  const bootstrapCis = useMemo(
+    () => computeBootstrapCIs(dataset.lengths, 1000),
+    [dataset.lengths],
+  );
+
+  const regression = useMemo(
+    () =>
+      outcomeCorrelation.hasOutcomes
+        ? runPatternOutcomeRegression(
+            dataset.records,
+            dataset.quality.outcomeColumn || 'views',
+          )
+        : null,
+    [dataset.records, dataset.quality.outcomeColumn, outcomeCorrelation.hasOutcomes],
+  );
+
+  const omnibus = useMemo(
+    () =>
+      comparisonEntries.length >= 3
+        ? runMultiGroupOmnibusTests(
+            comparisonEntries.map((c) => ({
+              name: c.dataset.name,
+              values: c.dataset.lengths,
+            })),
+          )
+        : null,
+    [comparisonEntries],
+  );
+
   const generatedTimestamp = useMemo(() => new Date().toLocaleString(), []);
 
   const togglePdfSection = (key: keyof PdfSectionOptions) => {
@@ -150,6 +190,12 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
     { key: 'metadata', label: 'Dataset Metadata', available: true },
     { key: 'summaryStats', label: 'Descriptive Stats & Outliers', available: true },
     { key: 'histogramChart', label: 'Histogram & KDE Chart PNG', available: dataset.lengths.length > 0 },
+    {
+      key: 'normalityAndQq',
+      label: 'Normal Q-Q Plot & Normality',
+      available: normality !== null,
+      hint: 'Requires at least 8 observations',
+    },
     { key: 'percentiles', label: 'Percentile Table', available: true },
     { key: 'bins', label: 'Distribution Bins Table', available: bins.length > 0 },
     {
@@ -181,6 +227,12 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       hint: 'Requires views/outcome column',
     },
     {
+      key: 'bootstrapAndRegression',
+      label: 'Bootstrap CIs & Regression',
+      available: bootstrapCis !== null || regression !== null,
+      hint: 'Requires numeric data',
+    },
+    {
       key: 'keywords',
       label: 'Keywords & Patterns',
       available: Boolean(keywordIntel && keywordIntel.unigrams.length > 0),
@@ -203,6 +255,12 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       label: 'Welch t & Mann-Whitney U',
       available: comparisonEntries.length >= 2,
       hint: 'Requires 2+ datasets',
+    },
+    {
+      key: 'omnibusTests',
+      label: 'ANOVA & Kruskal-Wallis H',
+      available: omnibus !== null,
+      hint: 'Requires 3+ datasets',
     },
   ];
 
@@ -254,6 +312,10 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                   keywordIntel,
                   outcomeCorrelation,
                   trendAnalysis,
+                  normality,
+                  bootstrapCis,
+                  regression,
+                  omnibus,
                   scoredVariations,
                   comparisonEntries,
                   sections: pdfSections,
@@ -311,16 +373,19 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                       metadata: true,
                       summaryStats: true,
                       histogramChart: true,
+                      normalityAndQq: false,
                       percentiles: true,
                       bins: false,
                       trendChart: false,
                       outcomeCorrelation: false,
                       outcomeScatterChart: false,
                       patternOutcomeImpact: false,
+                      bootstrapAndRegression: false,
                       keywords: false,
                       variations: false,
                       comparisonMatrix: false,
                       hypothesisTests: false,
+                      omnibusTests: false,
                     })
                   }
                   className="text-slate-600 dark:text-slate-400 hover:underline cursor-pointer"

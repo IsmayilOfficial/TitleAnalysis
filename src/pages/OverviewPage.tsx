@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   ArrowDownToLine,
@@ -13,6 +13,10 @@ import {
 import { DatasetEntry, FullStats, PageId } from '../types/analysis';
 import { CORE_PERCENTILES, computeQuantileFromSorted } from '../lib/titleAnalysis';
 import { HistogramChart } from '../components/charts/HistogramChart';
+import {
+  BinDrillDownPanel,
+  SelectedHistogramBin,
+} from '../components/charts/BinDrillDownPanel';
 
 interface OverviewPageProps {
   dataset: DatasetEntry;
@@ -27,6 +31,7 @@ interface OverviewPageProps {
   onToggleMarkers: () => void;
   onSelectDataset: (id: string) => void;
   onTriggerCsvUpload: () => void;
+  onSendTitleToStudio: (title: string) => void;
   onNavigate: (page: PageId) => void;
 }
 
@@ -50,8 +55,15 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   onToggleMarkers,
   onSelectDataset,
   onTriggerCsvUpload,
+  onSendTitleToStudio,
   onNavigate,
 }) => {
+  const [selectedBin, setSelectedBin] = useState<SelectedHistogramBin | null>(null);
+
+  useEffect(() => {
+    setSelectedBin(null);
+  }, [dataset.id, binCount]);
+
   const isBaseline = dataset.id === 'builtin-russia-baseline';
   const showBaselineDelta = !isBaseline && baselineStats !== null && stats !== null;
 
@@ -350,19 +362,45 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
       )}
 
       {/* Main Chart: Title Length Distribution + KDE */}
-      <HistogramChart
-        lengths={dataset.lengths}
-        mean={stats?.mean ?? 0}
-        median={stats?.median ?? 0}
-        binCount={binCount}
-        onBinCountChange={onBinCountChange}
-        showKde={showKde}
-        onToggleKde={onToggleKde}
-        showMarkers={showMarkers}
-        onToggleMarkers={onToggleMarkers}
-        percentiles={stats?.percentiles ?? []}
-        title="Title Length Distribution & Density"
-      />
+      <div>
+        <HistogramChart
+          lengths={dataset.lengths}
+          mean={stats?.mean ?? 0}
+          median={stats?.median ?? 0}
+          binCount={binCount}
+          onBinCountChange={onBinCountChange}
+          showKde={showKde}
+          onToggleKde={onToggleKde}
+          showMarkers={showMarkers}
+          onToggleMarkers={onToggleMarkers}
+          percentiles={stats?.percentiles ?? []}
+          title="Title Length Distribution & Density"
+          selectedBinIndex={selectedBin?.index ?? null}
+          onSelectBin={(bin, isLast) =>
+            setSelectedBin((prev) =>
+              prev?.index === bin.index
+                ? null
+                : {
+                    index: bin.index,
+                    x0: bin.x0,
+                    x1: bin.x1,
+                    count: bin.count,
+                    percentage: bin.percentage,
+                    isLast,
+                  },
+            )
+          }
+        />
+        {selectedBin && (
+          <BinDrillDownPanel
+            dataset={dataset}
+            selectedBin={selectedBin}
+            onClose={() => setSelectedBin(null)}
+            onSendTitleToStudio={onSendTitleToStudio}
+            onNavigate={onNavigate}
+          />
+        )}
+      </div>
 
       {/* Percentile Insights + Statistical Summary */}
       {stats && (
