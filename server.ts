@@ -472,6 +472,106 @@ async function startServer() {
     }
   });
 
+  app.post('/api/thumbnail-concepts', async (req, res) => {
+    const body = req.body as {
+      title?: unknown;
+      datasetName?: unknown;
+      topKeywords?: unknown;
+      hookArchetypes?: unknown;
+    };
+
+    if (typeof body?.title !== 'string' || body.title.trim().length === 0) {
+      res.status(400).json({ error: 'Enter a draft title first to generate thumbnail concepts.' });
+      return;
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error:
+          'AI Thumbnail Strategist is unavailable. Add GEMINI_API_KEY in Settings > Secrets to generate AI thumbnail concepts.',
+        code: 'MISSING_API_KEY',
+      });
+      return;
+    }
+
+    const title = body.title.trim().slice(0, 200);
+    const systemInstruction = [
+      'You are a YouTube packaging and thumbnail art director.',
+      'Given a video title and channel dataset keywords, design 4 distinct thumbnail concepts.',
+      'Rules:',
+      '1. Each overlayText MUST be 1-4 high-impact words that complement the title rather than repeating words already in the title.',
+      '2. Describe a concrete, scannable visualScene with 1 clear focal subject that stays readable at 168px mobile width.',
+      '3. Specify a practical colorDirection (background vs subject/text contrast).',
+      '4. Explain in synergyNote why the thumbnail + title create a unified curiosity gap.',
+    ].join('\n');
+
+    try {
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        system_instruction: systemInstruction,
+        store: false,
+        input: JSON.stringify(
+          {
+            draftTitle: title,
+            datasetName: typeof body.datasetName === 'string' ? body.datasetName : 'Active Dataset',
+            topKeywords: Array.isArray(body.topKeywords) ? body.topKeywords.slice(0, 8) : [],
+            hookArchetypes: Array.isArray(body.hookArchetypes) ? body.hookArchetypes.slice(0, 5) : [],
+          },
+          null,
+          2,
+        ),
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              concepts: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    conceptName: { type: 'string' },
+                    overlayText: { type: 'string' },
+                    visualScene: { type: 'string' },
+                    colorDirection: { type: 'string' },
+                    synergyNote: { type: 'string' },
+                  },
+                  required: [
+                    'conceptName',
+                    'overlayText',
+                    'visualScene',
+                    'colorDirection',
+                    'synergyNote',
+                  ],
+                },
+              },
+            },
+            required: ['concepts'],
+          },
+        },
+      });
+
+      const parsed = JSON.parse(interaction.output_text?.trim() || '{}') as {
+        concepts?: Array<{
+          conceptName: string;
+          overlayText: string;
+          visualScene: string;
+          colorDirection: string;
+          synergyNote: string;
+        }>;
+      };
+      res.json({
+        concepts: Array.isArray(parsed.concepts) ? parsed.concepts.slice(0, 4) : [],
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Unexpected error generating thumbnail concepts.';
+      res.status(502).json({ error: `AI thumbnail concepts failed: ${message}` });
+    }
+  });
+
   // Strict YouTube RSS feed import (allowlisted youtube.com endpoints only)
   app.post('/api/youtube/feed', async (req, res) => {
     const body = req.body as { input?: unknown };

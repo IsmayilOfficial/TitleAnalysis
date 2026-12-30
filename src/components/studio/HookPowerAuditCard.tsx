@@ -3,11 +3,14 @@ import {
   AlertTriangle,
   BookmarkCheck,
   CheckCircle2,
+  Contrast,
   Eye,
   ImagePlus,
   Layers,
+  Loader2,
   Sparkles,
   Trash2,
+  Wand2,
   Zap,
 } from 'lucide-react';
 import { HookArchetypeStat } from '../../lib/contentIntelligence';
@@ -16,10 +19,17 @@ import {
   auditTitleHooksAndPowerWords,
 } from '../../lib/titleHookAudit';
 import { loadThumbnailDrafts, saveThumbnailDrafts } from '../../lib/storage';
-import { ThumbnailDraft } from '../../types/analysis';
+import {
+  ThumbnailInspectionResult,
+  compressThumbnailFile,
+  inspectThumbnailImage,
+} from '../../lib/thumbnailInspector';
+import { AiThumbnailConcept, ThumbnailDraft } from '../../types/analysis';
 
 interface HookPowerAuditCardProps {
   draftTitle: string;
+  datasetName?: string;
+  topKeywords?: string[];
   datasetHooks: HookArchetypeStat[];
   activeThumbId: string | null;
   onSelectThumbId: (id: string | null) => void;
@@ -28,6 +38,8 @@ interface HookPowerAuditCardProps {
 
 export const HookPowerAuditCard: React.FC<HookPowerAuditCardProps> = ({
   draftTitle,
+  datasetName = 'Active Dataset',
+  topKeywords = [],
   datasetHooks,
   activeThumbId,
   onSelectThumbId,
@@ -40,6 +52,15 @@ export const HookPowerAuditCard: React.FC<HookPowerAuditCardProps> = ({
   const [newThumbName, setNewThumbName] = useState('');
   const [newThumbOverlay, setNewThumbOverlay] = useState('');
   const [pendingDataUrl, setPendingDataUrl] = useState<string | null>(null);
+
+  // Thumbnail canvas readability & contrast inspection
+  const [inspection, setInspection] = useState<ThumbnailInspectionResult | null>(null);
+  const [inspectError, setInspectError] = useState<string | null>(null);
+
+  // AI thumbnail concepts state
+  const [concepts, setConcepts] = useState<AiThumbnailConcept[]>([]);
+  const [conceptsLoading, setConceptsLoading] = useState(false);
+  const [conceptsError, setConceptsError] = useState<string | null>(null);
 
   useEffect(() => {
     const sync = () => {
@@ -55,6 +76,30 @@ export const HookPowerAuditCard: React.FC<HookPowerAuditCardProps> = ({
   );
 
   const effectiveOverlayText = activeThumb ? activeThumb.overlayText : quickOverlayText;
+  const inspectedImageSrc = pendingDataUrl ?? activeThumb?.dataUrl ?? null;
+
+  useEffect(() => {
+    if (!inspectedImageSrc) {
+      setInspection(null);
+      setInspectError(null);
+      return;
+    }
+    let active = true;
+    inspectThumbnailImage(inspectedImageSrc, effectiveOverlayText)
+      .then((res) => {
+        if (!active) return;
+        setInspection(res);
+        setInspectError(null);
+      })
+      .catch(() => {
+        if (!active) return;
+        setInspection(null);
+        setInspectError('Could not inspect image pixels.');
+      });
+    return () => {
+      active = false;
+    };
+  }, [inspectedImageSrc, effectiveOverlayText]);
 
   const hookAudit = useMemo(
     () => auditTitleHooksAndPowerWords(draftTitle, datasetHooks),
@@ -66,20 +111,15 @@ export const HookPowerAuditCard: React.FC<HookPowerAuditCardProps> = ({
     [draftTitle, effectiveOverlayText],
   );
 
-  const handleStageImage = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleStageImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file || !file.type.startsWith('image/')) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setPendingDataUrl(reader.result);
-        if (!newThumbName.trim()) {
-          setNewThumbName(file.name.replace(/\.[^.]+$/, '').slice(0, 32));
-        }
-      }
-    };
-    reader.readAsDataURL(file);
     e.target.value = '';
+    if (!file || !file.type.startsWith('image/')) return;
+    const compressedUrl = await compressThumbnailFile(file);
+    setPendingDataUrl(compressedUrl);
+    if (!newThumbName.trim()) {
+      setNewThumbName(file.name.replace(/\.[^.]+$/, '').slice(0, 32));
+    }
   };
 
   const handleSaveThumbnailDraft = (e: React.FormEvent) => {
@@ -127,6 +167,42 @@ export const HookPowerAuditCard: React.FC<HookPowerAuditCardProps> = ({
     onNotify('Removed thumbnail draft');
   };
 
+  const handleGenerateAiConcepts = async () => {
+    const title = draftTitle.trim();
+    if (!title) {
+      onNotify('Enter a draft title first');
+      return;
+    }
+    setConceptsLoading(true);
+    setConceptsError(null);
+    try {
+      const res = await fetch('/api/thumbnail-concepts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title,
+          datasetName,
+          topKeywords: topKeywords.slice(0, 8),
+          hookArchetypes: datasetHooks.slice(0, 5).map((h) => h.label),
+        }),
+      });
+      const json = (await res.json()) as {
+        concepts?: AiThumbnailConcept[];
+        error?: string;
+      };
+      if (!res.ok) {
+        setConceptsError(json.error || `Request failed (${res.status}).`);
+        return;
+      }
+      setConcepts(Array.isArray(json.concepts) ? json.concepts : []);
+      onNotify('Generated AI thumbnail concepts');
+    } catch {
+      setConceptsError('Network error while generating thumbnail concepts.');
+    } finally {
+      setConceptsLoading(false);
+    }
+  };
+
   const verdictStyle =
     redundancy.verdict === 'high-redundancy'
       ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
@@ -142,13 +218,95 @@ export const HookPowerAuditCard: React.FC<HookPowerAuditCardProps> = ({
         <div>
           <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100 inline-flex items-center gap-2">
             <Zap className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-            Hook &amp; Power-Word Audit + Thumbnail Synergy
+            Hook &amp; Power-Word Audit + Thumbnail Packaging Lab
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Audits opening-50-char hook signals against your dataset and checks whether thumbnail overlay text adds curiosity or repeats the title.
+            Audits opening-50-char hooks, measures uploaded thumbnail contrast &amp; mobile legibility, checks overlay redundancy, and suggests AI packaging concepts.
           </p>
         </div>
+
+        <button
+          type="button"
+          disabled={!draftTitle.trim() || conceptsLoading}
+          onClick={handleGenerateAiConcepts}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg disabled:opacity-45 transition-colors cursor-pointer self-start sm:self-auto shrink-0 whitespace-nowrap"
+        >
+          {conceptsLoading ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          ) : (
+            <Wand2 className="w-3.5 h-3.5" />
+          )}
+          {conceptsLoading ? 'Generating Concepts...' : 'AI Thumbnail Concepts'}
+        </button>
       </div>
+
+      {/* AI Thumbnail Concepts Drawer */}
+      {(conceptsError || concepts.length > 0) && (
+        <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 space-y-3 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-semibold text-slate-900 dark:text-slate-100 inline-flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-indigo-500" />
+              AI Packaging &amp; Thumbnail Concept Suggestions
+            </span>
+            {concepts.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setConcepts([])}
+                className="text-[11px] text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+              >
+                Dismiss
+              </button>
+            )}
+          </div>
+
+          {conceptsError && (
+            <p className="text-xs text-rose-600 dark:text-rose-400">{conceptsError}</p>
+          )}
+
+          {concepts.length > 0 && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {concepts.map((c, idx) => (
+                <div
+                  key={idx}
+                  className="p-3.5 rounded-lg bg-white dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800 space-y-2"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="font-semibold text-slate-900 dark:text-slate-100">
+                        {c.conceptName}
+                      </div>
+                      <div className="mt-0.5 font-mono text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
+                        Overlay: &ldquo;{c.overlayText}&rdquo;
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleUpdateActiveOverlay(c.overlayText);
+                        onNotify('Applied thumbnail overlay text', c.overlayText);
+                      }}
+                      className="px-2 py-1 text-[11px] font-medium text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 rounded hover:bg-indigo-100 cursor-pointer shrink-0 whitespace-nowrap"
+                    >
+                      Use Overlay
+                    </button>
+                  </div>
+                  <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
+                    <span className="font-medium text-slate-900 dark:text-slate-100">Scene:</span>{' '}
+                    {c.visualScene}
+                  </p>
+                  <p className="text-slate-600 dark:text-slate-400">
+                    <span className="font-medium text-slate-800 dark:text-slate-200">Color:</span>{' '}
+                    {c.colorDirection}
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {c.synergyNote}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* Left: Hook & Power-Word Audit */}
@@ -181,7 +339,6 @@ export const HookPowerAuditCard: React.FC<HookPowerAuditCardProps> = ({
             </p>
           ) : (
             <div className="space-y-4 text-xs">
-              {/* Matched Hook Archetypes */}
               <div>
                 <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1.5">
                   Detected Hook Archetypes
@@ -210,7 +367,6 @@ export const HookPowerAuditCard: React.FC<HookPowerAuditCardProps> = ({
                 )}
               </div>
 
-              {/* Power-Word Categories */}
               <div>
                 <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1.5">
                   Power-Word Triggers
@@ -238,7 +394,6 @@ export const HookPowerAuditCard: React.FC<HookPowerAuditCardProps> = ({
                 )}
               </div>
 
-              {/* First 50-char Mobile Hook Window */}
               <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800">
                 <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                   Mobile Opening Window (first 50 characters)
@@ -248,7 +403,6 @@ export const HookPowerAuditCard: React.FC<HookPowerAuditCardProps> = ({
                 </div>
               </div>
 
-              {/* Strengths & Risks */}
               <div className="space-y-1.5">
                 {hookAudit.strengths.map((s, idx) => (
                   <p
@@ -290,11 +444,11 @@ export const HookPowerAuditCard: React.FC<HookPowerAuditCardProps> = ({
           )}
         </div>
 
-        {/* Right: Thumbnail Text vs Title Redundancy + Saved Thumbnail Drafts */}
+        {/* Right: Thumbnail Contrast Inspector + Text Redundancy + Saved Drafts */}
         <div className="xl:col-span-6 space-y-4 xl:border-l xl:border-slate-100 dark:xl:border-slate-800/80 xl:pl-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              Thumbnail Text vs. Title Redundancy
+              Thumbnail Readability, Contrast &amp; Synergy
             </h3>
             <span className={`px-2 py-0.5 rounded-md border text-[11px] font-mono font-medium ${verdictStyle}`}>
               {redundancy.verdict === 'empty'
@@ -340,6 +494,75 @@ export const HookPowerAuditCard: React.FC<HookPowerAuditCardProps> = ({
             </div>
           </div>
 
+          {/* Canvas Contrast & Small-Mobile Legibility Inspector */}
+          {(inspection || inspectError) && (
+            <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-slate-800 dark:text-slate-200 inline-flex items-center gap-1.5">
+                  <Contrast className="w-3.5 h-3.5 text-indigo-500" />
+                  Thumbnail Contrast &amp; Legibility Check
+                </span>
+                {inspection && (
+                  <span
+                    className={`font-mono text-[11px] font-semibold ${
+                      inspection.verdictLabel === 'Crisp Mobile Contrast'
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : inspection.verdictLabel === 'Moderate Contrast'
+                          ? 'text-amber-600 dark:text-amber-400'
+                          : 'text-rose-600 dark:text-rose-400'
+                    }`}
+                  >
+                    {inspection.mobileLegibilityScore}/100 · {inspection.verdictLabel}
+                  </span>
+                )}
+              </div>
+
+              {inspectError ? (
+                <p className="text-slate-500">{inspectError}</p>
+              ) : (
+                inspection && (
+                  <>
+                    <div className="grid grid-cols-3 gap-2 font-mono tabular-nums text-[11px]">
+                      <div className="p-2 rounded bg-white dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800">
+                        <div className="font-sans text-[10px] text-slate-500">Tonal Contrast</div>
+                        <div className="font-bold text-slate-900 dark:text-slate-100">
+                          {inspection.contrastScore}/100
+                        </div>
+                      </div>
+                      <div className="p-2 rounded bg-white dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800">
+                        <div className="font-sans text-[10px] text-slate-500">Edge Clutter</div>
+                        <div className="font-bold text-slate-900 dark:text-slate-100">
+                          {inspection.clutterScore}/100
+                        </div>
+                      </div>
+                      <div className="p-2 rounded bg-white dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800">
+                        <div className="font-sans text-[10px] text-slate-500">WCAG Ratio</div>
+                        <div
+                          className={`font-bold ${
+                            inspection.wcagLargeTextPass
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-amber-600 dark:text-amber-400'
+                          }`}
+                        >
+                          {inspection.estimatedContrastRatio}:1
+                        </div>
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                      Recommended overlay color:{' '}
+                      <strong className="font-mono">{inspection.bestOverlayColor}</strong>
+                    </p>
+                    <ul className="space-y-1 text-[11px] text-slate-600 dark:text-slate-400">
+                      {inspection.recommendations.map((rec, i) => (
+                        <li key={i}>• {rec}</li>
+                      ))}
+                    </ul>
+                  </>
+                )
+              )}
+            </div>
+          )}
+
           {/* Save New Thumbnail Draft */}
           <form
             onSubmit={handleSaveThumbnailDraft}
@@ -368,6 +591,7 @@ export const HookPowerAuditCard: React.FC<HookPowerAuditCardProps> = ({
                   <img
                     src={pendingDataUrl}
                     alt="Staged thumbnail preview"
+                    referrerPolicy="no-referrer"
                     className="w-28 aspect-video rounded-md object-cover border border-slate-200 dark:border-slate-700 shrink-0"
                   />
                   <div className="flex-1 grid grid-cols-1 gap-2">
@@ -410,7 +634,7 @@ export const HookPowerAuditCard: React.FC<HookPowerAuditCardProps> = ({
 
             {thumbnailDrafts.length === 0 ? (
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Save 2+ thumbnail images here to compare them directly inside Previews and Side-by-Side A/B Feed Grid.
+                Save 2+ thumbnail images here to inspect contrast and compare them inside Previews and Side-by-Side A/B Feed Grid.
               </p>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -433,6 +657,7 @@ export const HookPowerAuditCard: React.FC<HookPowerAuditCardProps> = ({
                         <img
                           src={thumb.dataUrl}
                           alt={thumb.name}
+                          referrerPolicy="no-referrer"
                           className="w-full h-full object-cover"
                         />
                         {thumb.overlayText && (

@@ -434,3 +434,41 @@ export interface ThumbnailDraft {
   dataUrl: string;
   createdAt: string;
 }
+
+export interface TrackedCompetitorChannel {
+  id: string;
+  channelTitle: string;
+  feedInput: string;
+  channelId?: string | null;
+  feedUrl: string;
+  datasetId: string;
+  videoCount: number;
+  lastFetchedAt: string;
+}
+
+export type PackagingStage = 'idea' | 'drafting' | 'ready' | 'ab-testing' | 'published';
+
+export interface PackagingPipelineItem {
+  id: string;
+  topic: string;
+  titleDraft: string;
+  altTitleDraft?: string;
+  thumbnailId?: string;
+  thumbnailName?: string;
+  targetSlot?: string;
+  stage: PackagingStage;
+  readabilityScore?: number;
+  abExperimentId?: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AiThumbnailConcept {
+  conceptName: string;
+  overlayText: string;
+  visualScene: string;
+  colorDirection: string;
+  synergyNote: string;
+}
+

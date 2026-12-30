@@ -15,6 +15,7 @@ import {
 import { getCodePointLength } from '../../lib/titleAnalysis';
 import { PIXEL_SURFACES, truncateByPixelWidth } from '../../lib/pixelTruncation';
 import { loadThumbnailDrafts, saveThumbnailDrafts } from '../../lib/storage';
+import { compressThumbnailFile } from '../../lib/thumbnailInspector';
 import { analyzeThumbnailTitleRedundancy } from '../../lib/titleHookAudit';
 import { ThumbnailDraft } from '../../types/analysis';
 
@@ -26,7 +27,7 @@ interface YouTubePreviewCardProps {
   onSelectThumbId?: (id: string | null) => void;
 }
 
-type SurfaceFilter = 'all' | 'feed' | 'desktop' | 'mobile' | 'shorts' | 'search' | 'google' | 'watch';
+type SurfaceFilter = 'compare' | 'all' | 'feed' | 'desktop' | 'mobile' | 'shorts' | 'search' | 'google' | 'watch';
 type PreviewTheme = 'light' | 'dark';
 
 const YOUTUBE_MAX_TITLE_LENGTH = 100;
@@ -38,7 +39,7 @@ export const YouTubePreviewCard: React.FC<YouTubePreviewCardProps> = ({
   selectedThumbId,
   onSelectThumbId,
 }) => {
-  const [surface, setSurface] = useState<SurfaceFilter>('all');
+  const [surface, setSurface] = useState<SurfaceFilter>('compare');
   const [previewTheme, setPreviewTheme] = useState<PreviewTheme>('dark');
   const [channelName, setChannelName] = useState('Your Channel');
   const [savedDrafts, setSavedDrafts] = useState<ThumbnailDraft[]>(() => loadThumbnailDrafts());
@@ -66,30 +67,24 @@ export const YouTubePreviewCard: React.FC<YouTubePreviewCardProps> = ({
   const thumbnailUrl = activeSavedThumb?.dataUrl ?? localThumbUrl;
   const thumbnailName = activeSavedThumb?.name ?? localThumbName;
 
-  const handleThumbnailUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
+  const handleThumbnailUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith('image/')) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        const created: ThumbnailDraft = {
-          id: `thumb-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          name: file.name.replace(/\.[^.]+$/, '').slice(0, 32) || 'Uploaded Thumbnail',
-          overlayText: '',
-          dataUrl: reader.result,
-          createdAt: new Date().toISOString(),
-        };
-        const updated = [created, ...loadThumbnailDrafts()].slice(0, 12);
-        saveThumbnailDrafts(updated);
-        setSavedDrafts(updated);
-        setActiveThumbId(created.id);
-        setLocalThumbUrl(reader.result);
-        setLocalThumbName(file.name);
-      }
-    };
-    reader.readAsDataURL(file);
     event.target.value = '';
+    if (!file || !file.type.startsWith('image/')) return;
+    const compressedUrl = await compressThumbnailFile(file);
+    const created: ThumbnailDraft = {
+      id: `thumb-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: file.name.replace(/\.[^.]+$/, '').slice(0, 32) || 'Uploaded Thumbnail',
+      overlayText: '',
+      dataUrl: compressedUrl,
+      createdAt: new Date().toISOString(),
+    };
+    const updated = [created, ...loadThumbnailDrafts()].slice(0, 12);
+    saveThumbnailDrafts(updated);
+    setSavedDrafts(updated);
+    setActiveThumbId(created.id);
+    setLocalThumbUrl(compressedUrl);
+    setLocalThumbName(file.name);
   };
 
   const trimmed = title.trim();
@@ -136,9 +131,9 @@ export const YouTubePreviewCard: React.FC<YouTubePreviewCardProps> = ({
     .join('');
 
   const showFeed = surface === 'feed';
-  const showDesktop = surface === 'all' || surface === 'desktop';
-  const showMobile = surface === 'all' || surface === 'mobile';
-  const showShorts = surface === 'all' || surface === 'shorts';
+  const showDesktop = surface === 'compare' || surface === 'all' || surface === 'desktop';
+  const showMobile = surface === 'compare' || surface === 'all' || surface === 'mobile';
+  const showShorts = surface === 'compare' || surface === 'all' || surface === 'shorts';
   const showSearch = surface === 'all' || surface === 'search';
   const showGoogle = surface === 'all' || surface === 'google';
   const showWatch = surface === 'all' || surface === 'watch';
@@ -159,8 +154,8 @@ export const YouTubePreviewCard: React.FC<YouTubePreviewCardProps> = ({
             Pixel-Width Truncation &amp; Multi-Platform Previews
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Canvas-measured Roboto/Arial pixel widths for YouTube Feeds, Shorts, Search, and Google
-            SERP blue links.
+            Canvas-measured Roboto/Arial pixel widths for Desktop, Mobile, Shorts, Search, and Google
+            SERP.
             {datasetMedian
               ? ` Active dataset median is ${datasetMedian.toFixed(0)} chars.`
               : ''}
@@ -171,7 +166,8 @@ export const YouTubePreviewCard: React.FC<YouTubePreviewCardProps> = ({
           <div className="inline-flex flex-wrap rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-slate-900 text-[11px]">
             {(
               [
-                { id: 'all', label: 'All' },
+                { id: 'compare', label: 'Desktop + Mobile + Shorts' },
+                { id: 'all', label: 'All Surfaces' },
                 { id: 'feed', label: 'Feed Grid' },
                 { id: 'desktop', label: 'Desktop' },
                 { id: 'mobile', label: 'Mobile' },
@@ -444,7 +440,8 @@ export const YouTubePreviewCard: React.FC<YouTubePreviewCardProps> = ({
                         <img
                           src={thumbnailUrl}
                           alt="Draft thumbnail in feed grid"
-                          className="w-full h-full object-cover"
+                          referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
                         />
                       ) : (
                         <Tv2 className={`w-5 h-5 opacity-35 ${metaTextClass}`} />
@@ -515,7 +512,8 @@ export const YouTubePreviewCard: React.FC<YouTubePreviewCardProps> = ({
                   <img
                     src={thumbnailUrl}
                     alt="Uploaded thumbnail preview"
-                    className="w-full h-full object-cover"
+                    referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
                   />
                 ) : (
                   <Tv2 className={`w-7 h-7 opacity-40 ${metaTextClass}`} />
@@ -568,7 +566,8 @@ export const YouTubePreviewCard: React.FC<YouTubePreviewCardProps> = ({
                   <img
                     src={thumbnailUrl}
                     alt="Uploaded thumbnail preview"
-                    className="w-full h-full object-cover"
+                    referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
                   />
                 ) : (
                   <Smartphone className={`w-6 h-6 opacity-40 ${metaTextClass}`} />
@@ -619,6 +618,7 @@ export const YouTubePreviewCard: React.FC<YouTubePreviewCardProps> = ({
                   <img
                     src={thumbnailUrl}
                     alt="Uploaded Shorts background preview"
+                    referrerPolicy="no-referrer"
                     className="absolute inset-0 w-full h-full object-cover"
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/30 to-black/15" />
@@ -686,6 +686,7 @@ export const YouTubePreviewCard: React.FC<YouTubePreviewCardProps> = ({
                     <img
                       src={thumbnailUrl}
                       alt="Uploaded SERP thumbnail preview"
+                      referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                     />
                   ) : (
@@ -726,7 +727,8 @@ export const YouTubePreviewCard: React.FC<YouTubePreviewCardProps> = ({
                   <img
                     src={thumbnailUrl}
                     alt="Uploaded search thumbnail preview"
-                    className="w-full h-full object-cover"
+                    referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
                   />
                 ) : (
                   <Tv2 className={`w-6 h-6 opacity-40 ${metaTextClass}`} />
@@ -790,6 +792,7 @@ export const YouTubePreviewCard: React.FC<YouTubePreviewCardProps> = ({
                     <img
                       src={thumbnailUrl}
                       alt="Uploaded sidebar thumbnail preview"
+                      referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                     />
                   ) : (

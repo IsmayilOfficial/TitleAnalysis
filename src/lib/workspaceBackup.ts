@@ -6,11 +6,13 @@ import {
   DatasetEntry,
   ExplorerFilterPreset,
   MetricSnapshotEntry,
+  PackagingPipelineItem,
   SavedTitleCollection,
   ThumbnailDraft,
   TitleHistoryEntry,
   TitleScoringWeights,
   TitleVariation,
+  TrackedCompetitorChannel,
 } from '../types/analysis';
 import {
   DEFAULT_BRAND_VOICE,
@@ -42,6 +44,8 @@ export interface WorkspaceBackupPayload {
   analyticsPresets?: AnalyticsFilterPreset[];
   explorerPresets?: ExplorerFilterPreset[];
   thumbnailDrafts?: ThumbnailDraft[];
+  trackedChannels?: TrackedCompetitorChannel[];
+  pipelineItems?: PackagingPipelineItem[];
 }
 
 export interface WorkspaceBackupInput {
@@ -60,6 +64,8 @@ export interface WorkspaceBackupInput {
   analyticsPresets?: AnalyticsFilterPreset[];
   explorerPresets?: ExplorerFilterPreset[];
   thumbnailDrafts?: ThumbnailDraft[];
+  trackedChannels?: TrackedCompetitorChannel[];
+  pipelineItems?: PackagingPipelineItem[];
 }
 
 export function buildWorkspaceBackupPayload(
@@ -94,6 +100,8 @@ export function buildWorkspaceBackupPayload(
     analyticsPresets: input.analyticsPresets ?? [],
     explorerPresets: input.explorerPresets ?? [],
     thumbnailDrafts: input.thumbnailDrafts ?? [],
+    trackedChannels: input.trackedChannels ?? [],
+    pipelineItems: input.pipelineItems ?? [],
   };
 }
 
@@ -395,6 +403,27 @@ export function validateAndParseWorkspaceBackup(rawJson: string): ParseBackupRes
       )
     : undefined;
 
+  const trackedChannels = Array.isArray(parsed.trackedChannels)
+    ? parsed.trackedChannels.filter(
+        (c): c is TrackedCompetitorChannel =>
+          isPlainObject(c) &&
+          typeof c.id === 'string' &&
+          typeof c.channelTitle === 'string' &&
+          typeof c.feedUrl === 'string' &&
+          typeof c.datasetId === 'string',
+      )
+    : undefined;
+
+  const pipelineItems = Array.isArray(parsed.pipelineItems)
+    ? parsed.pipelineItems.filter(
+        (p): p is PackagingPipelineItem =>
+          isPlainObject(p) &&
+          typeof p.id === 'string' &&
+          typeof p.topic === 'string' &&
+          typeof p.stage === 'string',
+      )
+    : undefined;
+
   return {
     ok: true,
     data: {
@@ -417,6 +446,8 @@ export function validateAndParseWorkspaceBackup(rawJson: string): ParseBackupRes
       analyticsPresets,
       explorerPresets,
       thumbnailDrafts,
+      trackedChannels,
+      pipelineItems,
     },
   };
 }

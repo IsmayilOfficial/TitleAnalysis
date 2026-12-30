@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
   Command,
+  Compass,
   Menu,
   Monitor,
   Moon,
@@ -26,6 +27,7 @@ interface TopBarProps {
   onOpenMobileMenu: () => void;
   onTriggerCsvUpload: () => void;
   onOpenCommandPalette: () => void;
+  onOpenTour?: () => void;
 }
 
 const PAGE_TITLES: Record<PageId, string> = {
@@ -54,6 +56,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenMobileMenu,
   onTriggerCsvUpload,
   onOpenCommandPalette,
+  onOpenTour,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -122,6 +125,19 @@ export const TopBar: React.FC<TopBarProps> = ({
 
       {/* Right Controls */}
       <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+        {onOpenTour && (
+          <button
+            type="button"
+            onClick={onOpenTour}
+            aria-label="Open guided creator walkthrough"
+            title="Interactive Guided Tour"
+            className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-indigo-700 dark:text-indigo-300 bg-indigo-50/90 dark:bg-indigo-950/60 border border-indigo-200/90 dark:border-indigo-800 rounded-lg hover:bg-indigo-100 dark:hover:bg-indigo-900/60 cursor-pointer min-h-[36px] whitespace-nowrap"
+          >
+            <Compass className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">Guided Tour</span>
+          </button>
+        )}
+
         <button
           type="button"
           onClick={onOpenCommandPalette}
@@ -217,6 +233,19 @@ export const TopBar: React.FC<TopBarProps> = ({
               </div>
 
               <div className="py-1">
+                {onOpenTour && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      onOpenTour();
+                      setMenuOpen(false);
+                    }}
+                    className="w-full text-left px-3 py-1.5 text-xs font-medium text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50/70 dark:hover:bg-indigo-950/50 cursor-pointer"
+                  >
+                    Interactive Guided Tour
+                  </button>
+                )}
                 <button
                   type="button"
                   role="menuitem"

@@ -29,11 +29,13 @@ import {
   loadDisabledDefaultStopWords,
   loadExplorerPresets,
   loadMetricSnapshots,
+  loadPipelineItems,
   loadScoringWeights,
   loadSettings,
   loadThumbnailDrafts,
   loadTitleCollections,
   loadTitleHistory,
+  loadTrackedChannels,
   loadVariations,
   saveAbExperiments,
   saveAnalyticsPresets,
@@ -43,11 +45,13 @@ import {
   saveDisabledDefaultStopWords,
   saveExplorerPresets,
   saveMetricSnapshots,
+  savePipelineItems,
   saveScoringWeights,
   saveSettings,
   saveThumbnailDrafts,
   saveTitleCollections,
   saveTitleHistory,
+  saveTrackedChannels,
   saveVariations,
 } from './lib/storage';
 import {
@@ -64,6 +68,7 @@ import { Sidebar } from './components/layout/Sidebar';
 import { TopBar } from './components/layout/TopBar';
 import { ToastContainer } from './components/ui/ToastContainer';
 import { CommandPalette } from './components/ui/CommandPalette';
+import { OnboardingTourModal } from './components/ui/OnboardingTourModal';
 import { OverviewPage } from './pages/OverviewPage';
 import { AnalyticsPage } from './pages/AnalyticsPage';
 import { ComparisonPage } from './pages/ComparisonPage';
@@ -116,6 +121,7 @@ export function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
 
   // Chart & stats interactive controls
@@ -601,6 +607,8 @@ export function App() {
     const analyticsPresets = loadAnalyticsPresets();
     const explorerPresets = loadExplorerPresets();
     const thumbnailDrafts = loadThumbnailDrafts();
+    const trackedChannels = loadTrackedChannels();
+    const pipelineItems = loadPipelineItems();
 
     const filename = exportWorkspaceBackupFile({
       settings,
@@ -618,11 +626,13 @@ export function App() {
       analyticsPresets,
       explorerPresets,
       thumbnailDrafts,
+      trackedChannels,
+      pipelineItems,
     });
     pushToast(
       'success',
       'Exported Workspace Backup JSON',
-      `${filename} (${customDatasets.length} custom datasets, ${metricSnapshots.length} snapshots, ${abExperiments.length} A/B logs, ${thumbnailDrafts.length} thumbnails)`,
+      `${filename} (${customDatasets.length} custom datasets, ${trackedChannels.length} channels, ${pipelineItems.length} pipeline cards, ${abExperiments.length} A/B logs)`,
     );
   }, [
     settings,
@@ -683,6 +693,12 @@ export function App() {
       }
       if (backup.thumbnailDrafts !== undefined) {
         saveThumbnailDrafts(backup.thumbnailDrafts);
+      }
+      if (backup.trackedChannels !== undefined) {
+        saveTrackedChannels(backup.trackedChannels);
+      }
+      if (backup.pipelineItems !== undefined) {
+        savePipelineItems(backup.pipelineItems);
       }
 
       // Replace custom datasets in IndexedDB + fallback localStorage
@@ -748,6 +764,7 @@ export function App() {
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           onTriggerCsvUpload={() => quickCsvInputRef.current?.click()}
           onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+          onOpenTour={() => setTourOpen(true)}
         />
 
         <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 max-w-[1440px] w-full mx-auto">
@@ -767,6 +784,7 @@ export function App() {
               onTriggerCsvUpload={() => quickCsvInputRef.current?.click()}
               onSendTitleToStudio={setDraftTitle}
               onNavigate={setActivePage}
+              onOpenTour={() => setTourOpen(true)}
             />
           )}
 
@@ -795,6 +813,14 @@ export function App() {
               datasets={datasets}
               activeDatasetId={activeDataset.id}
               percentiles={percentiles}
+              customStopWords={customStopWords}
+              disabledDefaultStopWords={disabledDefaultStopWords}
+              onAddDataset={handleAddDataset}
+              onUpdateDataset={handleUpdateDataset}
+              onSendTopicToStudio={(term) =>
+                setDraftTitle(`How ${term} Works in Real Creator Workflows (2025 Guide)`)
+              }
+              onNavigate={setActivePage}
               onNotify={pushToast}
             />
           )}
@@ -917,6 +943,41 @@ export function App() {
           })
         }
         onTriggerCsvUpload={() => quickCsvInputRef.current?.click()}
+      />
+
+      <OnboardingTourModal
+        open={tourOpen}
+        onClose={() => setTourOpen(false)}
+        onNavigate={setActivePage}
+        onTrySampleWorkflow={() => {
+          const sampleTitle = '7 Packaging Mistakes Killing Good YouTube Videos';
+          const altTitle = 'Why Great Videos Flop (7 Packaging Fixes)';
+          setDraftTitle(sampleTitle);
+          handleAddVariationsBulk([sampleTitle, altTitle]);
+          const existingPipeline = loadPipelineItems();
+          if (existingPipeline.length === 0) {
+            const now = new Date().toISOString();
+            savePipelineItems([
+              {
+                id: `pipe-sample-${Date.now()}`,
+                topic: 'YouTube Packaging Fixes',
+                titleDraft: sampleTitle,
+                altTitleDraft: altTitle,
+                targetSlot: 'Thu 15:00 UTC',
+                stage: 'ready',
+                readabilityScore: 86,
+                createdAt: now,
+                updatedAt: now,
+              },
+            ]);
+          }
+          setActivePage('title-studio');
+          pushToast(
+            'success',
+            'Sample Creator Workflow Loaded',
+            'Loaded a sample title pair into Title Studio & Packaging Pipeline.',
+          );
+        }}
       />
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />

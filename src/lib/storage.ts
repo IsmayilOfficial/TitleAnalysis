@@ -12,6 +12,8 @@ import {
   TitleHistoryEntry,
   TitleScoringWeights,
   TitleVariation,
+  TrackedCompetitorChannel,
+  PackagingPipelineItem,
 } from '../types/analysis';
 
 const SETTINGS_KEY = 'ta_studio_settings_v1';
@@ -29,6 +31,8 @@ const ANALYTICS_PRESETS_KEY = 'ta_studio_analytics_presets_v1';
 const EXPLORER_PRESETS_KEY = 'ta_studio_explorer_presets_v1';
 const METRIC_SNAPSHOTS_KEY = 'ta_studio_metric_snapshots_v1';
 const THUMBNAIL_DRAFTS_KEY = 'ta_studio_thumbnail_drafts_v1';
+const TRACKED_CHANNELS_KEY = 'ta_studio_tracked_channels_v1';
+const PIPELINE_ITEMS_KEY = 'ta_studio_packaging_pipeline_v1';
 
 export const DEFAULT_BRAND_VOICE: BrandVoiceRules = {
   bannedWords: [],
@@ -397,3 +401,48 @@ export function saveThumbnailDrafts(drafts: ThumbnailDraft[]): void {
     // ignore quota errors for large image data URLs
   }
 }
+
+export function loadTrackedChannels(): TrackedCompetitorChannel[] {
+  try {
+    const raw = localStorage.getItem(TRACKED_CHANNELS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveTrackedChannels(channels: TrackedCompetitorChannel[]): void {
+  try {
+    localStorage.setItem(TRACKED_CHANNELS_KEY, JSON.stringify(channels.slice(0, 30)));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('ta-channels-updated'));
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function loadPipelineItems(): PackagingPipelineItem[] {
+  try {
+    const raw = localStorage.getItem(PIPELINE_ITEMS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function savePipelineItems(items: PackagingPipelineItem[]): void {
+  try {
+    localStorage.setItem(PIPELINE_ITEMS_KEY, JSON.stringify(items.slice(0, 80)));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('ta-pipeline-updated'));
+    }
+  } catch {
+    // ignore
+  }
+}
+

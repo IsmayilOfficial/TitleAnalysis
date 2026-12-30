@@ -39,6 +39,7 @@ import {
 import {
   DEFAULT_SCORING_WEIGHTS,
   loadAbExperiments,
+  loadPipelineItems,
   loadThumbnailDrafts,
 } from '../lib/storage';
 import { HistogramChart } from '../components/charts/HistogramChart';
@@ -52,6 +53,7 @@ import { AbExperimentTrackerCard } from '../components/studio/AbExperimentTracke
 import { BatchTitleScorerCard } from '../components/studio/BatchTitleScorerCard';
 import { HookPowerAuditCard } from '../components/studio/HookPowerAuditCard';
 import { PrePublishReadinessCard } from '../components/studio/PrePublishReadinessCard';
+import { PackagingPipelineCard } from '../components/studio/PackagingPipelineCard';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { evaluatePrePublishReadiness } from '../lib/creatorMetrics';
 
@@ -115,11 +117,14 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
   const [activeThumbId, setActiveThumbId] = useState<string | null>(
     () => loadThumbnailDrafts()[0]?.id ?? null,
   );
-  const [studioTab, setStudioTab] = useState<'editor' | 'readiness' | 'generators' | 'lab'>(
-    'editor',
-  );
+  const [studioTab, setStudioTab] = useState<
+    'editor' | 'readiness' | 'generators' | 'pipeline' | 'lab'
+  >('editor');
   const [abExperimentCount, setAbExperimentCount] = useState<number>(
     () => loadAbExperiments().length,
+  );
+  const [pipelineCount, setPipelineCount] = useState<number>(
+    () => loadPipelineItems().length,
   );
 
   const analysis = useMemo(
@@ -601,6 +606,10 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
             },
             { id: 'generators', label: 'Generators & Batch' },
             {
+              id: 'pipeline',
+              label: `Packaging Pipeline (${pipelineCount})`,
+            },
+            {
               id: 'lab',
               label: `Variations & A/B Lab (${variations.length})`,
             },
@@ -668,6 +677,8 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
           {/* Hook & Power-Word Audit + Thumbnail Text Redundancy & Drafts */}
           <HookPowerAuditCard
             draftTitle={draftTitle}
+            datasetName={dataset.name}
+            topKeywords={keywordIntel ? keywordIntel.unigrams.slice(0, 8).map((u) => u.term) : []}
             datasetHooks={hookArchetypes.archetypes}
             activeThumbId={activeThumbId}
             onSelectThumbId={setActiveThumbId}
@@ -995,6 +1006,30 @@ export const TitleStudioPage: React.FC<TitleStudioPageProps> = ({
             onNotify={onNotify}
           />
         </>
+      )}
+
+      {studioTab === 'pipeline' && (
+        <PackagingPipelineCard
+          currentDraft={draftTitle}
+          activeThumbId={activeThumbId}
+          variations={variations}
+          onLoadDraft={(title) => {
+            onDraftTitleChange(title);
+            setStudioTab('editor');
+          }}
+          onSelectThumbId={setActiveThumbId}
+          onJumpToAbLab={() => {
+            setAbExperimentCount(loadAbExperiments().length);
+            setStudioTab('lab');
+            setTimeout(() => {
+              document
+                .getElementById('ab-experiment-tracker')
+                ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }, 60);
+          }}
+          onNotify={onNotify}
+          onCountChange={setPipelineCount}
+        />
       )}
 
       {studioTab === 'lab' && (

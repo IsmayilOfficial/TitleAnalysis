@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Download, FlaskConical, GitCompare, Info } from 'lucide-react';
-import { DatasetEntry, FullStats } from '../types/analysis';
+import { Check, Download, FileCode, FileText, FlaskConical, GitCompare, Info } from 'lucide-react';
+import { DatasetEntry, FullStats, PageId } from '../types/analysis';
 import { computeFullStats } from '../lib/titleAnalysis';
 import {
   exportMultiDatasetComparisonCsv,
@@ -12,8 +12,15 @@ import {
   runPostHocPairwiseTests,
 } from '../lib/advancedStats';
 import { formatOutcomeCompact } from '../lib/outcomeCorrelation';
+import { analyzeCompetitorBenchmark } from '../lib/competitorIntelligence';
+import {
+  exportCompetitorAuditHtml,
+  exportCompetitorAuditPdf,
+} from '../lib/competitorReport';
 import { MultiDatasetOverlayChart } from '../components/charts/MultiDatasetOverlayChart';
 import { MultiDatasetBoxPlotChart } from '../components/charts/MultiDatasetBoxPlotChart';
+import { TrackedChannelsCard } from '../components/comparison/TrackedChannelsCard';
+import { CompetitorIntelligencePanels } from '../components/comparison/CompetitorIntelligencePanels';
 
 const COMPARISON_PALETTE = [
   { stroke: '#6366f1', text: 'text-indigo-600 dark:text-indigo-400', dot: 'bg-indigo-500' },
@@ -26,6 +33,12 @@ interface ComparisonPageProps {
   datasets: DatasetEntry[];
   activeDatasetId: string;
   percentiles: number[];
+  customStopWords?: string[];
+  disabledDefaultStopWords?: string[];
+  onAddDataset?: (dataset: DatasetEntry) => void;
+  onUpdateDataset?: (dataset: DatasetEntry) => void;
+  onSendTopicToStudio?: (term: string) => void;
+  onNavigate?: (page: PageId) => void;
   onNotify: (type: 'success' | 'error' | 'info', title: string, description?: string) => void;
 }
 
@@ -33,6 +46,12 @@ export const ComparisonPage: React.FC<ComparisonPageProps> = ({
   datasets,
   activeDatasetId,
   percentiles,
+  customStopWords = [],
+  disabledDefaultStopWords = [],
+  onAddDataset,
+  onUpdateDataset,
+  onSendTopicToStudio,
+  onNavigate,
   onNotify,
 }) => {
   const [selectedIds, setSelectedIds] = useState<string[]>(() => {
@@ -153,6 +172,32 @@ export const ComparisonPage: React.FC<ComparisonPageProps> = ({
     return lines;
   }, [comparedEntries, primary]);
 
+  const benchmark = useMemo(
+    () =>
+      analyzeCompetitorBenchmark(
+        comparedEntries.map((e) => e.dataset),
+        customStopWords,
+        disabledDefaultStopWords,
+      ),
+    [comparedEntries, customStopWords, disabledDefaultStopWords],
+  );
+
+  const channelDotClasses = useMemo(() => {
+    const map: Record<string, string> = {};
+    comparedEntries.forEach((entry, idx) => {
+      map[entry.dataset.id] = COMPARISON_PALETTE[idx % COMPARISON_PALETTE.length].dot;
+    });
+    return map;
+  }, [comparedEntries]);
+
+  const handleAutoSelectDataset = (id: string) => {
+    setSelectedIds((prev) => {
+      if (prev.includes(id)) return prev;
+      if (prev.length < 4) return [...prev, id];
+      return [prev[0], ...prev.slice(1, 3), id];
+    });
+  };
+
   const keyPercentiles = ['P10', 'P25', 'P50', 'P75', 'P90', 'P95'];
 
   return (
@@ -172,18 +217,56 @@ export const ComparisonPage: React.FC<ComparisonPageProps> = ({
             </p>
           </div>
 
-          <button
-            type="button"
-            disabled={comparedEntries.length < 1}
-            onClick={() => {
-              exportMultiDatasetComparisonCsv(comparedEntries);
-              onNotify('success', 'Exported Comparison CSV');
-            }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-600 rounded-lg disabled:opacity-40 cursor-pointer self-start lg:self-auto"
-          >
-            <Download className="w-3.5 h-3.5" />
-            Export Comparison CSV
-          </button>
+          <div className="flex flex-wrap items-center gap-2 self-start lg:self-auto">
+            <button
+              type="button"
+              disabled={comparedEntries.length < 1}
+              onClick={() => {
+                const file = exportCompetitorAuditHtml({
+                  comparedEntries,
+                  twoSampleTests,
+                  benchmark,
+                  observations: summaryObservations,
+                });
+                onNotify('success', 'Exported Competitor Audit HTML', file);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg disabled:opacity-40 cursor-pointer whitespace-nowrap"
+            >
+              <FileCode className="w-3.5 h-3.5" />
+              Audit HTML
+            </button>
+
+            <button
+              type="button"
+              disabled={comparedEntries.length < 1}
+              onClick={() => {
+                const file = exportCompetitorAuditPdf({
+                  comparedEntries,
+                  twoSampleTests,
+                  benchmark,
+                  observations: summaryObservations,
+                });
+                onNotify('success', 'Exported Competitor Audit PDF', file);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg disabled:opacity-40 cursor-pointer whitespace-nowrap"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              Audit PDF
+            </button>
+
+            <button
+              type="button"
+              disabled={comparedEntries.length < 1}
+              onClick={() => {
+                exportMultiDatasetComparisonCsv(comparedEntries);
+                onNotify('success', 'Exported Comparison CSV');
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-600 rounded-lg disabled:opacity-40 cursor-pointer whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export Comparison CSV
+            </button>
+          </div>
         </div>
 
         <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -234,6 +317,25 @@ export const ComparisonPage: React.FC<ComparisonPageProps> = ({
           })}
         </div>
       </section>
+
+      {/* Tracked Competitor YouTube RSS Feeds */}
+      <TrackedChannelsCard
+        datasets={datasets}
+        selectedIds={validSelectedIds}
+        onToggleSelectDataset={toggleDataset}
+        onAutoSelectDataset={handleAutoSelectDataset}
+        onAddDataset={onAddDataset}
+        onUpdateDataset={onUpdateDataset}
+        onNotify={onNotify}
+      />
+
+      {/* Competitor Strategy & Benchmarking Panels */}
+      <CompetitorIntelligencePanels
+        benchmark={benchmark}
+        channelDotClasses={channelDotClasses}
+        onSendTopicToStudio={onSendTopicToStudio}
+        onNavigate={onNavigate}
+      />
 
       {/* Multi-Dataset Overlay Chart */}
       {comparedEntries.length > 0 && (

@@ -7,6 +7,7 @@ import {
   ArrowUpFromLine,
   BarChart2,
   CheckCircle2,
+  Compass,
   Hash,
   Minimize2,
   Scale,
@@ -36,6 +37,7 @@ interface OverviewPageProps {
   onTriggerCsvUpload: () => void;
   onSendTitleToStudio: (title: string) => void;
   onNavigate: (page: PageId) => void;
+  onOpenTour?: () => void;
 }
 
 const PROVENANCE_LABELS: Record<DatasetEntry['provenance'], string> = {
@@ -60,6 +62,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   onTriggerCsvUpload,
   onSendTitleToStudio,
   onNavigate,
+  onOpenTour,
 }) => {
   const [selectedBin, setSelectedBin] = useState<SelectedHistogramBin | null>(null);
 
@@ -330,6 +333,17 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
               <span>Open Title Studio</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
+
+            {onOpenTour && (
+              <button
+                type="button"
+                onClick={onOpenTour}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <Compass className="w-3.5 h-3.5" />
+                <span>Guided Tour</span>
+              </button>
+            )}
           </div>
         </div>
       </section>
